@@ -17,6 +17,13 @@ from .llm import Generation, LLMChain
 from .memory import LongTermMemory
 from .types import MemoryItem, Route
 
+# The draft sees the recent conversation, which can hold earlier web passages. A small model then
+# often answers "the passage does not mention X" with low entropy: confident, but not an answer.
+_ABSTAIN = re.compile(
+    r"don'?t know|not sure|"
+    r"\b(?:does|do|did)(?: not|n'?t)(?: explicitly| directly)? (?:mention|say|state|specify|provide|contain)\b|"
+    r"\b(?:is|are|was|were)(?: not|n'?t)(?: explicitly| directly)? (?:mentioned|stated|specified|provided)\b",
+    re.I)
 
 @dataclass
 class RouteDecision:
@@ -68,7 +75,7 @@ class QueryRouter:
                 import logging
                 logging.getLogger("wesla.router").warning("parametric probe failed: %s", exc)
                 return RouteDecision(Route.WEB, f"parametric probe failed: {exc!s:.60}", good)
-            abstained = "don't know" in draft.text.lower() or "not sure" in draft.text.lower()
+            abstained = bool(_ABSTAIN.search(draft.text))
             if draft.mean_entropy is not None and draft.mean_entropy <= self.cfg.entropy_threshold and not abstained:
                 return RouteDecision(Route.PARAMETRIC,
                                      f"entropy {draft.mean_entropy:.2f} <= {self.cfg.entropy_threshold}", good, draft)

@@ -159,3 +159,44 @@ def test_trainer_dry_run_plans_from_agent_queue(tmp_path):
     rep = train_main(["--queue", str(tmp_path / "train_queue.jsonl"), "--workdir", str(tmp_path / "run"),
                       "--dry-run", "--min-items", "1", "--min-new-items", "1"])
     assert rep["items"] == 1 and not rep["deferred"]
+
+
+def test_draft_that_says_context_lacks_the_answer_goes_to_web(tmp_path):
+    """llama3.2:1b answered "The passage [1] does not mention who proposed progressive neural
+    networks" with low entropy, so the router took it as a confident parametric answer."""
+    from wesla.config import MemoryConfig, RouterConfig
+    from wesla.llm import Generation
+    from wesla.memory import LongTermMemory
+    from wesla.router import QueryRouter
+
+    class NonAnswer(EchoLLM):
+        def chat(self, messages, **kw):
+            return Generation("The passage [1] (howtogeek.com) does not mention who proposed progressive "
+                              "neural networks.", "stub", "stub", 0.1)
+
+    ltm = LongTermMemory(str(tmp_path / "ltm.sqlite"), HashingEmbedder())
+    router = QueryRouter(RouterConfig(), MemoryConfig(), ltm, LLMChain([NonAnswer()]))
+    assert router.route("Who proposed progressive neural networks?").route == Route.WEB
+
+
+def test_no_sources_means_no_citations(tmp_path):
+    """With an empty web search the 1B model still wrote "[1] (memory #296, R=0.68) ..." and cited
+    sources that do not exist. Such answers must carry no citations and say they are unsourced."""
+    class Fabricates(EchoLLM):
+        prompts: list[str] = []
+
+        def chat(self, messages, **kw):
+            Fabricates.prompts.append(messages[-1]["content"])
+            g = super().chat(messages, **kw)
+            if "QUESTION:" in messages[-1]["content"]:
+                g.text = "[1] (memory #296, R=0.68) PyTorch was created by Facebook [1]."
+            return g
+
+    a = make_agent(tmp_path, [])
+    a.llm = a.router.llm = LLMChain([Fabricates(entropy=2.0)])
+    ans = a.ask("Which company created the PyTorch framework?")
+    assert ans.route == Route.WEB and not ans.sources
+    assert "[1]" not in ans.text and "memory #296" not in ans.text
+    assert "PyTorch was created by Facebook" in ans.text
+    assert "no sources" in ans.text.lower()
+    assert "do not cite" in Fabricates.prompts[-1].lower()

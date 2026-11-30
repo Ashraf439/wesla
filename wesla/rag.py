@@ -26,5 +26,11 @@ def build_messages(query: str, contexts: list[tuple[str, str]], history: str = "
     user = ""
     if history:
         user += f"CONVERSATION SO FAR:\n{history}\n\n"
-    user += "CONTEXT:\n" + ("\n".join(lines) if lines else "(none)") + f"\n\nQUESTION: {query}"
+    if lines:
+        user += "CONTEXT:\n" + "\n".join(lines) + f"\n\nQUESTION: {query}"
+    else:
+        # passages quoted in earlier answers belong to earlier questions; small models cite them
+        user += ("CONTEXT:\n(none: no passages were found for this question. Do not cite sources or "
+                 "use [1]-style references. Answer from general knowledge and say so.)"
+                 f"\n\nQUESTION: {query}")
     return [{"role": "system", "content": SYSTEM}, {"role": "user", "content": user}]
