@@ -12,7 +12,8 @@ _PHRASES = re.compile(
     r"skip to (main )?content|sign in|log ?in|subscribe|newsletter|cookie|consent|privacy policy|"
     r"terms of (use|service)|all rights reserved|accept all|manage preferences|table of contents|"
     r"follow us|share this|related articles|advertisement|back to top|main menu|toggle navigation|"
-    r"demo request|customer support|download the app|javascript|enable (essential )?site functionality",
+    r"demo request|customer support|download the app|javascript|enable (essential )?site functionality|"
+    r"by (clicking|accepting|continuing|using this)|you agree|learn more",
     re.I)
 _CITATION = re.compile(
     r"\bet al\.?|\bpp\. ?\d|\bproceedings\b|\bin: |google scholar|\bdoi\b|arxiv:\s?\d|"
@@ -32,7 +33,11 @@ def boilerplate_reason(text: str) -> str | None:
     if n < 12:
         return None  # too short to judge (search snippets); verification handles them
     per100 = 100.0 / n
-    phrases = len(_PHRASES.findall(text)) * per100
+    found = [m.group(0) for m in _PHRASES.finditer(text)]
+    phrases = len(found) * per100
+    # how many *different* UI phrases: an article about JavaScript or cookies repeats one or two
+    # of them, a menu or consent banner strings several together ("log in" = "login")
+    kinds = len({"".join(c for c in p.lower() if c.isalpha()) for p in found})
     cites = len(_CITATION.findall(text)) * per100
     headers = len(_PAPER_HEADER.findall(text))
     # share of the text that sits inside real sentences (menus and lists have almost none)
@@ -47,7 +52,7 @@ def boilerplate_reason(text: str) -> str | None:
         return f"reference list ({authors:.0f} author names per 100 words)"
     if cites >= 8 or (cites >= 4 and prose < 0.6):
         return f"reference list ({cites:.1f} citation marks per 100 words)"
-    if phrases >= 3 or (phrases >= 1.5 and prose < 0.5):
+    if (phrases >= 3 and kinds >= 4) or (phrases >= 1.5 and prose < 0.5):
         return f"navigation/consent boilerplate ({phrases:.1f} UI phrases per 100 words)"
     if prose < 0.25 and n >= 40:
         return f"not prose ({prose:.0%} of words in sentences)"

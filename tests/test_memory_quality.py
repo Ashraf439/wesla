@@ -29,6 +29,15 @@ CITED_PROSE = ("In the class-incremental scenario it resolves the decision bound
                "classes in EWC (Kirkpatrick et al., 2017). On Split-MNIST it reaches 74.34% accuracy, far above "
                "standard EWC at 20.01% (Zenke et al., 2017). It also performs well in domain-incremental and "
                "task-incremental settings, surpassing several replay-based methods (Rebuffi et al., 2017).")
+# prose *about* web topics uses the same words as menus and banners
+JS_PROSE = ("JavaScript is a programming language used on the web. JavaScript runs in the browser and JavaScript "
+            "engines such as V8 compile it to machine code. Most sites use JavaScript for interactive features.")
+COOKIE_PROSE = ("An HTTP cookie is a small piece of data a server sends to the browser. The browser stores the "
+                "cookie and sends it back with later requests. Cookies keep users logged in and remember "
+                "preferences; a session cookie is deleted when the browser closes.")
+OAUTH_PROSE = ("OAuth lets a user sign in to one app with an account from another. During login the app "
+               "redirects to the provider, the user gives consent, and the provider returns a token. The app "
+               "then uses the token to sign in the user without seeing the password.")
 
 
 def test_boilerplate_is_detected():
@@ -41,6 +50,8 @@ def test_real_content_is_kept():
     assert boilerplate_reason(PROSE) is None
     assert boilerplate_reason(CITED_PROSE) is None      # prose with inline citations is still knowledge
     assert boilerplate_reason("LoRA rank 8") is None    # short snippets are left to verification
+    for name, text in [("js", JS_PROSE), ("cookie", COOKIE_PROSE), ("oauth", OAUTH_PROSE)]:
+        assert boilerplate_reason(text) is None, name
 
 
 def test_results_to_chunks_drops_boilerplate():
@@ -90,6 +101,13 @@ def test_stability_separates_volatile_from_durable_facts():
         assert temporal_stability(t, now) < 0.5, t
     for t in durable:
         assert temporal_stability(t, now) >= 0.5, t
+
+
+def test_last_year_counts_as_past():
+    from wesla.judge import _years
+
+    assert _years("Llama 3.3 was introduced in 2025.", 2026) == (1, 0)
+    assert _years("The richest man in 2026.", 2026) == (0, 1)
 
 
 def test_low_rank_is_not_volatile():

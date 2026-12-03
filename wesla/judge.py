@@ -46,7 +46,7 @@ def _years(text: str, now_year: int) -> tuple[int, int]:
     """(past years, current-or-future years) mentioned in the text."""
     past = recent = 0
     for y in map(int, _YEAR.findall(text)):
-        if y >= now_year - 1:
+        if y >= now_year:
             recent += 1
         else:
             past += 1

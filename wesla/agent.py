@@ -6,6 +6,7 @@ User feedback -> utility / reliability updates (never direct weight updates).
 """
 from __future__ import annotations
 
+import re
 import threading
 import uuid
 from collections import Counter
@@ -33,6 +34,8 @@ from .verify import NLIModel, SourceReputation, Verifier, make_nli
 
 
 log = get_logger("agent")
+# "[1]", "[2] (memory #296, R=0.68)", "[1] (howtogeek.com, verified 0.80)"
+_CITATION = re.compile(r"\s*\[\d+\](?:\s*\([^)]*\))?")
 
 
 @dataclass
@@ -341,6 +344,11 @@ class WESLA:
             text, contexts = gen.text, [c for c, _ in ctx]
             if research_query and rd.route == Route.WEB and not sources:
                 text = "I searched for supporting sources but couldn’t verify an answer to this question."
+            elif not ctx:
+                # nothing to cite, yet small models still write "[1] (memory #296, R=0.68)"
+                text = _CITATION.sub("", text).strip()
+                text = f"{text}\n\n_No sources were found for this question; this answer is from the model's own knowledge._"
+                debug["no_sources"] = True
             debug["generator"] = f"{gen.provider}:{gen.model}"
 
         if pending_learn is not None:

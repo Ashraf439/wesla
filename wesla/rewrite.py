@@ -35,8 +35,15 @@ when where does do did can could would should will this that these those it its 
 there one ones same former latter he she him her his about also so""".split())
 
 
+_QWORDS = {"what", "who", "whom", "whose", "which", "when", "where", "why", "how"}
+
+
 def _content(text: str) -> set[str]:
     return {w for w in re.findall(r"[a-z0-9]+", text.lower()) if w not in _STOP and len(w) > 1}
+
+
+def _points_back(query: str) -> bool:
+    return bool(_REF.search(_TIME.sub(" ", query)))
 
 
 def needs_rewrite(query: str, previous: list[str]) -> bool:
@@ -45,12 +52,16 @@ def needs_rewrite(query: str, previous: list[str]) -> bool:
     if not previous:
         return False
     n = len(query.split())
-    return n <= 20 and (bool(_REF.search(_TIME.sub(" ", query))) or n <= 6)
+    return n <= 20 and (_points_back(query) or n <= 6)
 
 
 def _topic_fallback(query: str, previous: list[str]) -> str:
     """When the model cannot rewrite, attach the previous question's topic words, which is
-    enough for memory search, web search and the router to find the right subject."""
+    enough for memory search, web search and the router to find the right subject.
+    Only for questions that point back: a short question without "it"/"that" may be a new
+    subject ("who proposed progressive neural networks?"), and the old topic would hijack it."""
+    if not _points_back(query):
+        return query
     have = _content(query)
     words = [w for w in re.findall(r"[A-Za-z0-9][\w\-.+]*", previous[-1])
              if w.lower() not in _STOP and w.lower() not in have and len(w) > 1]
@@ -77,7 +88,7 @@ def rewrite_followup(llm, query: str, previous: list[str]) -> str:
         return _topic_fallback(query, previous)
     out = gen.text.strip().strip('"').splitlines()[0].strip() if gen.text.strip() else ""
     # the prompt's own labels ("FOLLOW-UP:", "EARLIER QUESTIONS:") are often echoed back
-    out = re.sub(r"^(?:(?:standalone|rewritten|follow[- ]?up|earlier)(?: questions?)?|questions?|rewritten)\s*:\s*",
+    out = re.sub(r"^(?:(?:standalone|rewritten|follow[- ]?up|earlier)(?: questions?)?|questions?)\s*:\s*",
                  "", out, flags=re.I).strip('" ')
     # guard against the small model answering instead of rewriting, or rambling
     if not out or len(out.split()) > 3 * len(query.split()) + 15:
@@ -87,6 +98,11 @@ def rewrite_followup(llm, query: str, previous: list[str]) -> str:
     own = _content(query)
     if own and len(own & _content(out)) / len(own) < 0.6:
         log.info("rewrite: rejected %r (drops the question's own words)", out[:120])
+        return _topic_fallback(query, previous)
+    # ... and keep what is being asked: "what does EWC penalise?" must not shrink to "EWC"
+    lead = query.split()[0].lower()
+    if lead in _QWORDS and lead not in out.lower().split():
+        log.info("rewrite: rejected %r (drops the question word %r)", out[:120], lead)
         return _topic_fallback(query, previous)
     if out != query:
         log.info("rewrite: %r -> %r", query, out)

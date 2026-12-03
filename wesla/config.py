@@ -98,7 +98,7 @@ class RouterConfig:
         "recent", "2025", "2026", "new", "price", "score", "release",
     ])
     # entropy threshold (nats/token) for the parametric path, when logprobs exist
-    entropy_threshold: float = 0.45  # llama3.2:1b is confidently wrong above ~0.5 nats/token
+    entropy_threshold: float = 0.45  # llama3.2:1b: wrong answers scored 0.56-0.92, correct ones 0.09-0.38
     use_entropy: bool = True
 
 

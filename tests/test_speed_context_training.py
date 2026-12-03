@@ -40,6 +40,39 @@ def test_rewrite_falls_back_to_previous_topic():
     assert out.startswith("how much GPU memory does it save?") and "QLoRA" in out
 
 
+def test_failed_rewrite_keeps_short_new_question():
+    """A short question with its own subject must not get the previous topic attached:
+    "progressive neural networks (... elastic weight consolidation ...)" matched EWC memory."""
+    from wesla.rewrite import rewrite_followup
+
+    class Parrot(EchoLLM):
+        def chat(self, messages, **kw):
+            g = super().chat(messages, **kw)
+            g.text = "What paper introduced the transformer?"
+            return g
+
+    prev = ["What paper introduced the transformer?",
+            "Which matrix does elastic weight consolidation use to weigh parameter importance?"]
+    q = "Who proposed progressive neural networks?"
+    assert rewrite_followup(LLMChain([Parrot()]), q, prev) == q
+
+
+def test_rewrite_must_stay_a_question():
+    """llama3.2:1b turned "What does elastic weight consolidation penalise?" into the bare topic
+    "elastic weight consolidation", which lost what was asked."""
+    from wesla.rewrite import rewrite_followup
+
+    class TopicOnly(EchoLLM):
+        def chat(self, messages, **kw):
+            g = super().chat(messages, **kw)
+            g.text = "elastic weight consolidation"
+            return g
+
+    q = "What does elastic weight consolidation penalise?"
+    prev = ["What is retrieval-augmented generation?", "Who introduced LoRA low-rank adaptation and when?"]
+    assert rewrite_followup(LLMChain([TopicOnly()]), q, prev) == q
+
+
 class RewritingLLM(EchoLLM):
     """Answers the rewrite prompt with a standalone question; echoes otherwise."""
     def chat(self, messages, **kw):
