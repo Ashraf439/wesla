@@ -100,11 +100,12 @@ class WESLA:
                 best = max(best, sim)
         cand = Candidate(text=item.knowledge, reliability=item.reliability, consensus=item.quality,
                          contradiction=0.0, novelty=1.0 - best, recurrences=item.access_count,
-                         feedback=item.feedback, stability=item.stability)
+                         feedback=item.feedback)  # S from the text, so judge fixes reach stored items
         return self.judge.judge(cand)
 
     def _apply_decision(self, item: MemoryItem, d: JudgeDecision) -> None:
         item.learning_score = d.score
+        item.stability = d.components.get("S", item.stability)
         if d.action == Action.LEARN and item.status == "ltm":
             item.status = "queued"
             self.ltm.update(item)
@@ -424,6 +425,37 @@ class WESLA:
         self.adapters.reload()
         self.ltm.log("sync", {"accepted": n_ok, "rejected": n_back})
         return {"learned": n_ok, "returned_to_ltm": n_back, "columns": len(self.adapters.columns)}
+
+    def recheck_queue(self, dry_run: bool = False) -> list[dict]:
+        """Re-judge every pending queue item with the current Learning Judge.
+
+        A queue record is judged once, when it is added; later judge fixes never reach it.
+        Items that would no longer be LEARNed are retracted and go back to plain LTM (RAG only)."""
+        self.wait_for_learning()
+        out = []
+        for rec in self.queue.pending():
+            mid = rec["memory_id"]
+            item = self.ltm.get(mid)
+            if item is None:
+                out.append({"id": mid, "action": "retract", "reason": "memory item no longer exists"})
+                if not dry_run:
+                    self.queue.retract(mid, "re-judged: memory item no longer exists")
+                continue
+            d = self._judge_item(item)
+            keep = d.action == Action.LEARN
+            out.append({"id": mid, "action": "keep" if keep else "retract", "reason": d.rationale,
+                        "S": round(d.components["S"], 2), "text": item.knowledge[:70]})
+            if dry_run or keep:
+                continue
+            item.status = "ltm"
+            item.learning_score = d.score
+            item.stability = d.components["S"]
+            self.ltm.update(item)
+            self.queue.retract(mid, f"re-judged: {d.rationale}")
+            self.metrics["retracted"] += 1
+        self.ltm.log("recheck_queue", {"dry_run": dry_run,
+                                       "retracted": [r["id"] for r in out if r["action"] == "retract"]})
+        return out
 
     def stats(self) -> dict:
         self.wait_for_learning()
