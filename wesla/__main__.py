@@ -4,6 +4,7 @@
   python -m wesla chat                 # interactive, with +/- feedback
   python -m wesla ui                   # Gradio app
   python -m wesla stats
+  python -m wesla recheck-queue        # re-judge queued items; retract what no longer qualifies
   python -m wesla push-queue           # upload the training queue to the HF dataset repo
   python -m wesla sync runs/wesla      # apply a trainer run (columns.json + trained.json)
   python -m wesla prune                # evict decayed, unused LTM items
@@ -41,6 +42,7 @@ def main(argv=None) -> int:
     sub.add_parser("chat")
     p = sub.add_parser("ui"); p.add_argument("--share", action="store_true"); p.add_argument("--port", type=int, default=7860)
     sub.add_parser("stats")
+    p = sub.add_parser("recheck-queue"); p.add_argument("--dry-run", action="store_true")
     sub.add_parser("push-queue")
     p = sub.add_parser("sync"); p.add_argument("run_dir")
     sub.add_parser("prune")
@@ -115,6 +117,9 @@ def main(argv=None) -> int:
                 last = ans.debug["answer_id"]
     elif args.cmd == "stats":
         print(json.dumps(agent.stats(), indent=2))
+    elif args.cmd == "recheck-queue":
+        for r in agent.recheck_queue(dry_run=args.dry_run):
+            print(f"{r['action']:7s} {r['id']:>5}  S={r.get('S', '-')}  {r['reason']}  | {r.get('text', '')}")
     elif args.cmd == "push-queue":
         print(agent.queue.push_to_hub())
     elif args.cmd == "sync":
