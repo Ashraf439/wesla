@@ -8,7 +8,7 @@ EchoLLM     - deterministic stub for tests and offline demos.
 from __future__ import annotations
 
 import json
-from .activity import checkpoint, current, Stopped
+from .activity import answer_sink, checkpoint, current, Stopped
 import math
 import os
 from dataclasses import dataclass
@@ -96,6 +96,8 @@ class OllamaLLM:
                         if chunk.get("error"):
                             raise RuntimeError(chunk["error"])
                         parts.append(chunk.get("message", {}).get("content", ""))
+                        if parts[-1] and (emit := answer_sink.get()):
+                            emit({"delta": parts[-1]})
                         probs.extend(chunk.get("logprobs") or [])
             data = {"message":{"content":"".join(parts)}, "logprobs":probs}
         else:
@@ -121,11 +123,31 @@ class OpenAICompatLLM:
         key = os.environ.get(self.api_key_env, "")
         if not key:
             raise RuntimeError(f"{self.api_key_env} not set")
+        emit = answer_sink.get()
         r = requests.post(f"{self.base_url}/chat/completions", timeout=self.timeout,
                           headers={"Authorization": f"Bearer {key}"},
                           json={"model": model or self.model, "messages": messages,
-                                "max_tokens": max_tokens, "temperature": temperature})
+                                "max_tokens": max_tokens, "temperature": temperature, "stream":bool(emit)}, stream=bool(emit))
         r.raise_for_status()
+        if emit:
+            parts = []
+            with r:
+                for line in r.iter_lines(chunk_size=1):
+                    checkpoint()
+                    if not line.startswith(b"data:"):
+                        continue
+                    payload = line[5:].strip()
+                    if payload == b"[DONE]":
+                        break
+                    event = json.loads(payload)
+                    if "error" in event:
+                        raise RuntimeError(str(event["error"]))
+                    for choice in event.get("choices", []):
+                        part = choice["delta"].get("content")
+                        if part:
+                            parts.append(part)
+                            emit({"delta": part})
+            return Generation("".join(parts), self.name, model or self.model)
         data = r.json()
         return Generation(data["choices"][0]["message"]["content"], self.name, model or self.model)
 
@@ -156,6 +178,7 @@ class LLMChain:
     def __init__(self, providers: list[LLM]):
         if not providers:
             raise ValueError("No LLM providers configured")
+        self.pnn_models = {}
         self.providers = providers
         self.last_errors: list[str] = []
 
@@ -165,6 +188,9 @@ class LLMChain:
 
     def chat(self, messages, model=None, **kw) -> Generation:
         self.last_errors = []
+        if model in self.pnn_models:
+            from .pnn_runtime import generate
+            return generate(*self.pnn_models[model], messages, model, **kw)
         for i, p in enumerate(self.providers):
             try:
                 # a column-specific model name only applies to the local provider
@@ -172,6 +198,8 @@ class LLMChain:
             except Stopped:
                 raise
             except Exception as exc:
+                if emit := answer_sink.get():
+                    emit({"reset": True})
                 log.warning("LLM provider %s failed: %s", p.name, exc)
                 self.last_errors.append(f"{p.name}: {exc!s:.160}")
         raise RuntimeError("All LLM providers failed: " + " | ".join(self.last_errors))

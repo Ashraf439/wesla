@@ -7,6 +7,7 @@ Tavily needs TAVILY_API_KEY and is best kept for verification queries.
 from __future__ import annotations
 
 import os
+import re
 import time
 from datetime import datetime
 from typing import Protocol
@@ -34,6 +35,7 @@ def _parse_date(s) -> datetime | None:
 
 class DDGSSearch:
     name = "ddgs"
+    BACKENDS = ("auto", "bing", "google", "yahoo", "brave", "duckduckgo")
 
     def search(self, query: str, max_results: int) -> list[SearchResult]:
         try:
@@ -43,10 +45,31 @@ class DDGSSearch:
                 from duckduckgo_search import DDGS  # type: ignore
             except ImportError:
                 raise RuntimeError("ddgs is not installed - run: pip install ddgs") from None
+        def usable(rows):
+            results = []
+            for row in rows:
+                url = row.get("href") or row.get("url") or ""
+                if url.startswith(("https://", "http://")):
+                    results.append(SearchResult(title=row.get("title", ""), url=url, snippet=row.get("body", "")))
+            return results
+
+        # "auto" can pick an engine that returns only relative redirect paths ("/go/v1/..."),
+        # which cannot be fetched or cited, and single engines (DuckDuckGo itself included)
+        # get rate-limited or blocked. Try engines in turn and keep the first usable answer.
+        errors: list[str] = []
         with DDGS() as d:
-            rows = list(d.text(query, max_results=max_results))
-        return [SearchResult(title=r.get("title", ""), url=r.get("href") or r.get("url", ""),
-                             snippet=r.get("body", "")) for r in rows if r.get("href") or r.get("url")]
+            for backend in self.BACKENDS:
+                try:
+                    results = usable(d.text(query, max_results=max_results, backend=backend))
+                except Exception as exc:
+                    errors.append(f"{backend}: {exc!s:.60}")
+                    continue
+                if results:
+                    if backend != "auto":
+                        log.info("ddgs: using %s backend (%s)", backend, "; ".join(errors) or "auto unusable")
+                    return results
+                errors.append(f"{backend}: no usable links")
+        raise RuntimeError("no backend returned usable results - " + "; ".join(errors))
 
 
 class TavilySearch:
@@ -96,8 +119,19 @@ class SearchChain:
 
     def search(self, query: str, max_results: int = 6) -> list[SearchResult]:
         self.last_errors = []
+        res = self._run(query, max_results, self.max_retries)
+        if not res:
+            # Engines often return nothing for conversational phrasings ("who is the ... of the
+            # america") yet answer the bare keywords; give the query one keyword-only retry.
+            short = keyword_query(query)
+            if short and short.lower() != query.lower().strip():
+                log.info("search: retrying with keyword query %r", short)
+                res = self._run(short, max_results, 1)
+        return res
+
+    def _run(self, query: str, max_results: int, max_retries: int) -> list[SearchResult]:
         for p in self.providers:
-            for attempt in range(self.max_retries):
+            for attempt in range(max_retries):
                 try:
                     t0 = time.perf_counter()
                     res = p.search(query, max_results)
@@ -111,9 +145,19 @@ class SearchChain:
                     log.warning("search %s attempt %d failed: %s (retrying in %.0fs)", p.name, attempt + 1,
                                 exc, wait if attempt + 1 < self.max_retries else 0)
                     self.last_errors.append(f"{p.name}#{attempt + 1}: {exc!s:.120}")
-                    if attempt + 1 < self.max_retries:
+                    if attempt + 1 < max_retries:
                         time.sleep(wait)
         return []
+
+
+_QUERY_STOP = set("""a an the is are was were be of in on at to for by with and or who whom what which
+when where why how do does did can could would should please tell me about current currently now""".split())
+
+
+def keyword_query(query: str) -> str:
+    """'who is the president of the america?' -> 'president america'."""
+    words = re.findall(r"[\w.+#-]+", query)
+    return " ".join(w for w in words if w.lower() not in _QUERY_STOP)
 
 
 def make_search(names: list[str], max_retries: int = 3, backoff_s: float = 2.0) -> SearchChain:

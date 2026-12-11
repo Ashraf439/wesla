@@ -70,6 +70,17 @@ def test_parametric_route_when_confident(tmp_path):
     assert a.metrics.get("web_searches", 0) == 0
 
 
+def test_simple_chat_skips_search_and_internal_generation(tmp_path, monkeypatch):
+    agent = make_agent(tmp_path, RESULTS)
+    monkeypatch.setattr(agent.search, "search", lambda *args: pytest.fail("unexpected web search"))
+    for prompt, expected in [("Hello!", "Hello"), ("what is 12 * 4?", "48")]:
+        reply = agent.ask(prompt)
+        assert expected in reply.text and not reply.sources
+    assert not agent.llm.primary.calls
+    agent.ask("Explain photosynthesis in one sentence.")
+    assert len(agent.llm.primary.calls) == 1
+
+
 def test_time_sensitive_goes_to_web(tmp_path):
     a = make_agent(tmp_path, RESULTS, entropy=0.1)
     assert a.ask("latest elastic weight consolidation news").route == Route.WEB
@@ -186,7 +197,8 @@ def test_no_sources_means_no_citations(tmp_path):
         prompts: list[str] = []
 
         def chat(self, messages, **kw):
-            Fabricates.prompts.append(messages[-1]["content"])
+            Fabricates.prompts.append(messages[0]["content"])
+            assert "no passages were found" not in messages[-1]["content"].lower()
             g = super().chat(messages, **kw)
             if "QUESTION:" in messages[-1]["content"]:
                 g.text = "[1] (memory #296, R=0.68) PyTorch was created by Facebook [1]."
@@ -200,3 +212,9 @@ def test_no_sources_means_no_citations(tmp_path):
     assert "PyTorch was created by Facebook" in ans.text
     assert "no sources" in ans.text.lower()
     assert "do not cite" in Fabricates.prompts[-1].lower()
+
+def test_unverified_current_fact_does_not_generate_stale_answer(tmp_path):
+    agent = make_agent(tmp_path, [])
+    ans = agent.ask("Who is the current president of France?")
+    assert ans.debug["no_sources"] and not ans.sources
+    assert "verify" in ans.text and not agent.llm.primary.calls

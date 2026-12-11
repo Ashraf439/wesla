@@ -109,7 +109,7 @@ def freeze_lateral_blocks(model, frozen_rank: int) -> list:
 
 
 def trainable_lora(model) -> dict[str, torch.nn.Parameter]:
-    return {n: p for n, p in model.named_parameters() if p.requires_grad and "lora_" in n}
+    return {n: p for n, p in model.named_parameters() if p.requires_grad and ("lora_" in n or "pnn_column." in n)}
 
 
 # ------------------------------------------------------------------ data

@@ -51,6 +51,9 @@ def needs_rewrite(query: str, previous: list[str]) -> bool:
     ("what rank is typically used?", "and for vision models?")."""
     if not previous:
         return False
+    explanation = re.fullmatch(r"explain (.+?) in (?:one sentence|simple terms)[.!?]?", query.strip(), re.I)
+    if explanation and not _points_back(explanation[1]):
+        return False
     n = len(query.split())
     return n <= 20 and (_points_back(query) or n <= 6)
 

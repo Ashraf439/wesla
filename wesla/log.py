@@ -92,6 +92,7 @@ def setup_logging(log_dir: str = "data/logs", level: str | None = None) -> Path:
 def stage(log: logging.Logger, name: str, **ctx):
     from .activity import checkpoint
     labels = {"select column":"Selecting a model", "route":"Checking memory and model confidence",
+              "rewrite follow-up":"Resolving the conversation context", "contradiction check (answer chunks)":"Checking evidence against memory",
               "web search":"Searching the web", "fetch + chunk pages":"Reading source pages",
               "verify":"Verifying sources", "learning judge":"Evaluating evidence", "generate answer":"Writing the answer"}
     checkpoint(labels.get(name))

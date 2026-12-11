@@ -80,6 +80,7 @@ class VerifyConfig:
 
 @dataclass
 class MemoryConfig:
+    backend: str = "sqlite"
     db_path: str = "data/ltm.sqlite"
     stm_turns: int = 8
     stm_max_tokens: int = 2048

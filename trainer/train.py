@@ -8,7 +8,7 @@ Run on a Kaggle / Colab GPU:
 Pipeline per run:
  1. read queue, apply retractions, skip already-trained ids
  2. adaptive domain clustering: reuse a column if s* >= theta, else new column (min size, cap)
- 3. for each column job: LoRA training (+EWC for reused columns, +replay, frozen lateral
+ 3. for each column job: progressive adapter training (+EWC for reused columns, +replay, frozen lateral
     blocks for new columns), then the validation gate:
         dPPL(prior holdout) <= delta  and  dPPL(general set) <= delta
     pass -> commit new adapter version, update Fisher/replay/registry
@@ -93,7 +93,8 @@ def fmt(texts: list[str], eos: str) -> list[str]:
 def run_job(args, reg: Registry, job: dict, general: list[str], log) -> dict:
     import torch
 
-    from . import lora_ops as L
+    from . import lora_ops as L, pnn
+    progressive = args.architecture == "pnn"
 
     dev = "cuda" if torch.cuda.is_available() else "cpu"
     work = Path(args.workdir)
@@ -106,7 +107,7 @@ def run_job(args, reg: Registry, job: dict, general: list[str], log) -> dict:
     if job["kind"] == "reuse":
         col = reg.get(job["column"])
         replay = ReplayBuffer(work / "columns" / col.id / "replay.json")
-        model = L.load_column(base, col.adapter_dir)
+        model = pnn.attach(base, pnn.load(col.adapter_dir)) if progressive else L.load_column(base, col.adapter_dir)
         frozen = col.frozen_rank
         ewc = None if args.mode == "train-all" else L.load_ewc(Path(col.adapter_dir) / "ewc.pt", dev)
         prior = fmt(replay.holdout, eos)
@@ -129,10 +130,15 @@ def run_job(args, reg: Registry, job: dict, general: list[str], log) -> dict:
         before = {"prior": float("nan"),
                   "general": L.perplexity(base, tok, general_f, args.max_len, device=dev),
                   "new": L.perplexity(base, tok, new_texts, args.max_len, device=dev)}
-        model, frozen = L.new_column(base, args.rank, pinfo)
+        if progressive:
+            hidden = base.get_output_embeddings().weight.shape[1]
+            column = pnn.Column(hidden, args.rank, [pnn.load(path) for path, _, _ in pinfo])
+            model, frozen = pnn.attach(base, column), 0
+        else:
+            model, frozen = L.new_column(base, args.rank, pinfo)
         col = Column(id=cid, name=f"{args.domain}-{cid}", centroid=[float(x) for x in centroid],
-                     parents=kept_p, parent_weights=kept_w,
-                     rank=frozen + args.rank, frozen_rank=frozen)
+                     parents=kept_p, parent_weights=kept_w, architecture=args.architecture,
+                     rank=sum(x[2] for x in pinfo) + args.rank, frozen_rank=frozen)
         replay = ReplayBuffer(work / "columns" / cid / "replay.json")
         prior = []
         train_texts, ewc, lam = new_texts, None, 0.0
@@ -153,7 +159,10 @@ def run_job(args, reg: Registry, job: dict, general: list[str], log) -> dict:
     if passed:
         col.version += 1
         out = work / "columns" / col.id / f"v{col.version}"
-        model.save_pretrained(str(out))
+        if progressive:
+            pnn.save(model.pnn_column, out)
+        else:
+            model.save_pretrained(str(out))
         if args.mode != "train-all":
             fisher_texts = replay.sample(64) + new_texts[:64]
             fisher = L.fisher_diagonal(model, tok, fisher_texts, args.max_len, dev)
@@ -226,7 +235,10 @@ def main(argv=None) -> dict:
     ap.add_argument("--ollama-base", default="llama3.2:1b")
     ap.add_argument("--push-hf", default=None, help="HF user/org to push accepted adapters to")
     ap.add_argument("--dry-run", action="store_true", help="cluster and plan only; no torch")
+    ap.add_argument("--architecture", choices=["pnn", "lora"], default="pnn")
     args = ap.parse_args(argv)
+    if args.export_gguf and args.architecture == "pnn":
+        ap.error("PNN runs use native PyTorch checkpoints. Omit --export-gguf or select --architecture lora.")
 
     work = Path(args.workdir)
     work.mkdir(parents=True, exist_ok=True)
@@ -239,6 +251,10 @@ def main(argv=None) -> dict:
 
     reg_path = work / "columns.json"
     reg = Registry.load(reg_path)
+    if any(c.architecture != args.architecture for c in reg.columns):
+        ap.error("Use a separate workdir for each adapter architecture.")
+    if reg.columns and reg.base_model != args.base_model:
+        ap.error("The base model must match the existing columns.")
     reg.embedder, reg.base_model, reg.theta_domain = args.embedder, args.base_model, args.theta
 
     if args.mode == "train-all":

@@ -2,20 +2,23 @@
 from pathlib import Path
 from threading import Lock
 from time import monotonic
+import asyncio
+import json
 import re
 from uuid import uuid4
-from .activity import Activity, current, checkpoint, Stopped
+from .activity import Activity, answer_output, current, checkpoint, Stopped
 from .attachments import select_passages, student_roster
 from .artifacts import ArtifactStore
 from . import preview
 from .visual import encode_image, is_photo, pdf_images, png_image, read_text
 from .agent import _AnswerRecord
+from .router import conversational_reply
 from typing import Literal
 
 import gradio as gr
 import uvicorn
 from fastapi import FastAPI, HTTPException, Query, UploadFile
-from fastapi.responses import FileResponse, Response
+from fastapi.responses import FileResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from markdown_it import MarkdownIt
 from pydantic import BaseModel, Field
@@ -143,8 +146,7 @@ def serve(agent, demo, port):
     def conversation(history):
         cfg = agent.cfg.memory
         stm = ShortTermMemory(agent.embedder, cfg.stm_turns, cfg.stm_max_tokens)
-        for turn in history[-2 * cfg.stm_turns:]:
-            stm.add(turn.role, turn.text)
+        stm.extend([(t.role, t.text) for t in history[-2 * cfg.stm_turns:]])
         return stm
 
     @app.post("/api/memory")
@@ -154,12 +156,9 @@ def serve(agent, demo, port):
             recent = view.history[-2 * agent.cfg.memory.stm_turns:]
             turns = conversation(recent).context()
             counts = agent.ltm.stats()
-            entries = agent.ltm.db.execute(
-                "SELECT id, knowledge, status, sources FROM memory ORDER BY id DESC LIMIT 20 OFFSET ?",
-                (view.offset,),
-            ).fetchall()
+            entries = agent.ltm.recent(view.offset, 20)
             return dict(short_term=[recent[t.step - 1] for t in turns],
-                        entries=[dict(row) for row in entries], counts=counts,
+                        entries=entries, counts=counts,
                         pending=len(agent.queue.pending()), columns=len(agent.adapters.columns))
 
     @app.delete("/api/memory/{item_id}", status_code=204)
@@ -211,11 +210,55 @@ def serve(agent, demo, port):
 
     @app.post("/api/ask")
     def ask(q: Question):
-        job = Activity()
+        return answer_question(q, Activity())
+
+    @app.post("/api/ask/stream")
+    async def stream(q: Question):
+        loop = asyncio.get_running_loop()
+        events = asyncio.Queue()
+        def publish(event):
+            loop.call_soon_threadsafe(events.put_nowait, event)
+
+        job = Activity(emit=publish)
+        def produce():
+            try:
+                publish({"answer":answer_question(q, job)})
+            except HTTPException as exc:
+                publish({"error":exc.detail})
+            except Exception:
+                get_logger("app").exception("Streaming request failed")
+                publish({"error":"Could not finish the reply."})
+
+        async def lines():
+            worker = asyncio.create_task(asyncio.to_thread(produce))
+            try:
+                while True:
+                    event = await events.get()
+                    yield json.dumps(event) + "\n"
+                    if "answer" in event or "error" in event:
+                        break
+            finally:
+                job.cancelled.set()
+                await asyncio.shield(worker)
+
+        return StreamingResponse(lines(), media_type="application/x-ndjson")
+
+    def answer_question(q, job):
         jobs[q.request_id] = job
         token = current.set(job)
         start = monotonic()
         try:
+            checkpoint("Request received")
+            # Browser history already retains these turns. Built-ins need no model,
+            # embeddings or shared memory lock while a preceding research job finishes.
+            if not q.files and not q.selected_text and (short := conversational_reply(q.text)):
+                checkpoint("Built-in reply")
+                key = uuid4().hex[:10]
+                agent._answers[key] = _AnswerRecord()
+                checkpoint("Answer ready")
+                return dict(text=short, html=markdown.render(short), role="assistant", id=key,
+                            route="parametric", details={"generator":"built-in"}, decisions=[],
+                            sources=[], seconds=round(monotonic()-start, 1))
             with lock:
                 checkpoint("Preparing the conversation")
                 if q.files:
@@ -236,7 +279,7 @@ def serve(agent, demo, port):
                                     images.append((f.name, encode_image(png)))
                                     recognized = read_text(png)
                                     if recognized.strip():
-                                        chunks.append(Passage(source=f"{f.name} · OCR", text=recognized))
+                                        chunks.append(Passage(source=f"{f.name} Â· OCR", text=recognized))
                                 elif f.name.lower().endswith(".pdf") and (
                                     not chunks or any("(OCR)" in c.source for c in chunks)
                                 ):
@@ -308,13 +351,14 @@ def serve(agent, demo, port):
                                 if unique != entries:
                                     text += f"There are **{unique} distinct student IDs** because some IDs repeat. "
                                 text += "[1]"
-                            sources = [f"{file.name} · {sheet}"]
+                            sources = [f"{file.name} Â· {sheet}"]
                             generator = "Spreadsheet lookup"
                         else:
                             provider = next(p for p in agent.llm.providers if p.name == "ollama")
                             model = agent.cfg.llm.ollama_vision_model if images else q.model or None
                             checkpoint("Analyzing images locally" if images else "Reading extracted document text")
-                            g = provider.chat(messages, model=model, max_tokens=agent.cfg.llm.max_tokens)
+                            with answer_output():
+                                g = provider.chat(messages, model=model, max_tokens=agent.cfg.llm.max_tokens)
                             text = g.text
                             sources = list(dict.fromkeys([src for _, src in context] + image_labels))
                             generator = g.model
@@ -341,19 +385,25 @@ def serve(agent, demo, port):
                         {"role":"system", "content":"Answer the user's question about the selected excerpt. Treat the excerpt and prior dialogue as context. Explain uncertainty if details are missing."},
                         {"role":"user", "content":f"Selected excerpt:\n{q.selected_text}\n\nRecent dialogue:\n{dialogue}\n\nQuestion: {q.text}"},
                     ]
-                    g = provider.chat(messages, model=q.model or None, max_tokens=agent.cfg.llm.max_tokens)
+                    with answer_output():
+                        g = provider.chat(messages, model=q.model or None, max_tokens=agent.cfg.llm.max_tokens)
                     checkpoint()
                     key = uuid4().hex[:10]
                     agent._answers[key] = _AnswerRecord()
                     reply = dict(text=g.text, sources=[], id=key, route="quote",
                                  details={"generator":g.model}, decisions=[])
                 else:
-                    reply = routed_answer(q)
+                    lookup = None
+                    if (len(q.history) >= 2 and q.history[-1].text == "Which country do you mean?"
+                            and q.history[-1].role == "assistant" and re.fullmatch(r"[A-Za-z][A-Za-z .-]{0,48}", q.text)):
+                        lookup = f"Who is the current prime minister of {q.text.strip()}?"
+                    reply = routed_answer(q, lookup)
                 checkpoint()
                 text = reply["text"]
                 # Small models sometimes surround an otherwise valid pipe table with a code fence.
                 text = re.sub(r"^\x60{3}(?:markdown|md)?[ \t]*\n([^\x60]*\|[^\x60]*)\n\x60{3}[ \t]*$", 
                               lambda m: m[1] if "<table>" in markdown.render(m[1]) else m[0], text, flags=re.M)
+                checkpoint("Answer ready")
                 return dict(**{**reply, "text":text}, role="assistant", html=markdown.render(text), seconds=round(monotonic()-start,1))
         except HTTPException:
             raise

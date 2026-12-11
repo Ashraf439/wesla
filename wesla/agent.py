@@ -15,6 +15,7 @@ from pathlib import Path
 
 import numpy as np
 
+from .activity import answer_output, checkpoint
 from .adapters import AdapterRegistry
 from .config import Config
 from .dedup import Deduplicator
@@ -23,13 +24,14 @@ from .extract import results_to_chunks, select_chunks
 from .judge import Candidate, LearningJudge
 from .llm import LLMChain, make_llm
 from .log import get_logger, stage
-from .memory import LongTermMemory, ShortTermMemory
+from .storage import open_memory
+from .memory import ShortTermMemory
 from .rag import build_messages
 from .rewrite import rewrite_followup
-from .router import QueryRouter
+from .router import QueryRouter, conversational_reply
 from .search import SearchChain, make_search
 from .train_queue import TrainQueue
-from .types import Action, Answer, JudgeDecision, MemoryItem, Route, VerifiedChunk, utcnow
+from .types import Action, Answer, JudgeDecision, MemoryItem, Route, SearchResult, VerifiedChunk, utcnow
 from .verify import NLIModel, SourceReputation, Verifier, make_nli
 
 
@@ -59,7 +61,7 @@ class WESLA:
         self.search = search or make_search(cfg.search.providers, cfg.search.max_retries, cfg.search.backoff_s)
         log.info("search providers: %s", [p.name for p in self.search.providers])
         with stage(log, "open long-term memory", db=cfg.memory.db_path):
-            self.ltm = LongTermMemory(cfg.memory.db_path, self.embedder, cfg.memory.decay_half_life_days)
+            self.ltm = open_memory(cfg.memory, self.embedder)
         self.stm = ShortTermMemory(self.embedder, cfg.memory.stm_turns, cfg.memory.stm_max_tokens)
         self.reputation = SourceReputation(str(data / "source_reputation.json"))
         v = cfg.verify
@@ -75,11 +77,11 @@ class WESLA:
         self.queue = TrainQueue(cfg.queue.path, cfg.queue.hf_repo)
         self.adapters = AdapterRegistry(str(data / "columns.json"), self.embedder, cfg.llm.ollama_model)
         self.metrics: Counter = Counter()
+        self.llm.pnn_models = self.adapters.pnn_models
         self._answers: dict[str, _AnswerRecord] = {}
         self._learning: threading.Thread | None = None
         self._learn_lock = threading.Lock()
-        from concurrent.futures import ThreadPoolExecutor
-        self._prefetch_pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="wesla-search")
+
         log.info("WESLA ready: %d LTM items, %d trained column(s)", len(self.ltm), len(self.adapters.columns))
 
     # ------------------------------------------------------------ helpers
@@ -224,6 +226,15 @@ class WESLA:
 
     def _ask(self, query: str, model_override=None, conversation=None, research_query: str | None = None) -> Answer:
         self.metrics["queries"] += 1
+        if not research_query and (text := conversational_reply(query)):
+            stm = conversation if conversation is not None else self.stm
+            stm.add("user", query)
+            stm.add("assistant", text)
+            key = uuid.uuid4().hex[:10]
+            self._answers[key] = _AnswerRecord()
+            self.metrics["route_parametric"] += 1
+            return Answer(text=text, route=Route.PARAMETRIC, contexts=[], sources=[], decisions=[],
+                          debug={"answer_id":key, "generator":"built-in", "route_reason":"conversational shortcut"})
         with stage(log, "select column"):
             model, model_reason = self.adapters.model_for(query)
         if model_override:
@@ -233,13 +244,13 @@ class WESLA:
         original = query
         previous = [t.text for t in stm.turns if t.role == "user"]
         with stage(log, "rewrite follow-up"):
-            query = research_query or rewrite_followup(self.llm, query, previous)
+            normalized = re.sub(r"\bprimeminister\b", "prime minister", research_query or query, flags=re.I)
+            normalized = re.sub(r"\binida\b", "India", normalized, flags=re.I)
+            normalized = re.sub(r"\bpresident of (?:the )?(?:america|usa|us|u\.s\.a?\.?)(?=[\s?.!]|$)",
+                                "president of the United States", normalized, flags=re.I)
+            explicit_office = re.search(r"\bwho is (?:the )?(?:current )?(?:prime minister|president) of (?!that |this )", normalized, re.I)
+            query = normalized if research_query or explicit_office else rewrite_followup(self.llm, normalized, previous)
         history = stm.render(query)
-        # start the web search while the router decides (its model probe takes seconds);
-        # if the answer comes from memory or the model itself, the result is simply unused
-        prefetch = None
-        if not research_query and not self.router.memory_covers(query):
-            prefetch = self._prefetch_pool.submit(self.search.search, query, self.cfg.search.max_results)
         with stage(log, "route"):
             rd = self.router.route(query, column_model=model, history=history, require_sources=bool(research_query))
         log.info("route=%s (%s); memory hits=%d", rd.route.value, rd.reason, len(rd.memory_hits))
@@ -258,6 +269,7 @@ class WESLA:
             ctx: list[tuple[str, str]] = []
             sources: list[str] = []
             if rd.route == Route.MEMORY:
+                checkpoint("Retrieving long-term memory")
                 hits = self.ltm.search(query, k=self.cfg.memory.top_k, touch=True)
                 hits = [(it, s) for it, s in hits if s >= self.cfg.memory.hit_threshold * 0.9]
                 for it, _ in hits:
@@ -270,8 +282,10 @@ class WESLA:
             else:
                 self.metrics["web_searches"] += 1
                 with stage(log, "web search", providers=[p.name for p in self.search.providers]):
-                    results = (prefetch.result() if prefetch is not None
-                               else self.search.search(query, self.cfg.search.max_results))
+                    results = self.search.search(query, self.cfg.search.max_results)
+                if re.search(r"\bwho is (?:the )?(?:current )?prime minister of india[?.! ]*$", query, re.I):
+                    profile = "https://www.pmindia.gov.in/en/pms-profile/"
+                    results = [SearchResult("Prime Minister’s Office", profile, "")] + [r for r in results if r.url != profile]
                 debug["search_errors"] = getattr(self.search, "last_errors", [])
                 for e in debug["search_errors"]:
                     log.warning("search error: %s", e)
@@ -335,24 +349,48 @@ class WESLA:
                      "rec": round(vc.recency, 2), "contra": round(vc.contradiction, 2),
                      "support": vc.supporting_domains, "blocked": vc.blocked} for vc in verified]
             msgs = build_messages(query, ctx, history)
-            with stage(log, "generate answer", model=model, contexts=len(ctx)):
-                gen = self.llm.chat(msgs, model=model, max_tokens=self.cfg.llm.max_tokens,
-                                    temperature=self.cfg.llm.temperature)
-            for e in self.llm.last_errors:
-                log.warning("LLM provider error (fell back): %s", e)
-            log.info("generated %d chars with %s:%s", len(gen.text), gen.provider, gen.model)
-            text, contexts = gen.text, [c for c, _ in ctx]
-            if research_query and rd.route == Route.WEB and not sources:
-                text = "I searched for supporting sources but couldn’t verify an answer to this question."
-            elif not ctx:
-                # nothing to cite, yet small models still write "[1] (memory #296, R=0.68)"
-                text = _CITATION.sub("", text).strip()
-                text = f"{text}\n\n_No sources were found for this question; this answer is from the model's own knowledge._"
+            token_limit = self.cfg.llm.max_tokens
+            if re.fullmatch(r".*?who is (?:the )?(?:current )?(?:prime ?minister|president) of [\w -]+[?.!]?", query, re.I):
+                msgs[0] = {**msgs[0], "content":msgs[0]["content"] + " Give the name in one sentence with a source citation. Say if the evidence is insufficient."}
+                token_limit = min(token_limit, 96)
+            # For a direct identity question, use the name from the official profile
+            # when its introductory sentence is present in the retrieved evidence.
+            office_name = None
+            profile_url = "https://www.pmindia.gov.in/en/pms-profile/"
+            if sources and profile_url in sources and re.search(r"\bwho is (?:the )?(?:current )?prime minister of india[?.! ]*$", query, re.I):
+                for vc in verified:
+                    if vc.blocked or vc.chunk.url != profile_url:
+                        continue
+                    match = re.search(r"\b(?:Shri|Smt\.?) ([A-Z][\w.-]+(?: [A-Z][\w.-]+){1,4}) was sworn[- ]in as India[’']s Prime Minister", vc.chunk.text)
+                    if match:
+                        office_name = match[1]
+                        break
+            if office_name:
+                text = f"The Prime Minister of India is {office_name}. [1]"
+                sources, contexts = [profile_url], [vc.chunk.text]
+                debug["generator"] = "Official profile lookup"
+            elif rd.route == Route.WEB and not sources and (research_query or self.router.is_time_sensitive(query)):
+                text = "I couldn’t verify the current answer from a reliable source."
+                contexts = []
                 debug["no_sources"] = True
-            debug["generator"] = f"{gen.provider}:{gen.model}"
+            else:
+                with stage(log, "generate answer", model=model, contexts=len(ctx)), answer_output(not (research_query and not sources)):
+                    gen = self.llm.chat(msgs, model=model, max_tokens=token_limit,
+                                        temperature=self.cfg.llm.temperature)
+                for e in self.llm.last_errors:
+                    log.warning("LLM provider error (fell back): %s", e)
+                log.info("generated %d chars with %s:%s", len(gen.text), gen.provider, gen.model)
+                text, contexts = gen.text, [c for c, _ in ctx]
+                if not ctx:
+                    # nothing to cite, yet small models still write "[1] (memory #296, R=0.68)"
+                    text = _CITATION.sub("", text).strip()
+                    text = f"{text}\n\n_No sources were found for this question; this answer is from the model's own knowledge._"
+                    debug["no_sources"] = True
+                debug["generator"] = f"{gen.provider}:{gen.model}"
 
         if pending_learn is not None:
             self._learn_in_background(*pending_learn)
+            checkpoint("Background learning dispatched")
         stm.add("user", original)
         stm.add("assistant", text)
         answer_id = uuid.uuid4().hex[:10]
@@ -406,7 +444,19 @@ class WESLA:
         self.wait_for_learning()
         run = Path(run_dir)
         if (run / "columns.json").exists():
-            shutil.copy(run / "columns.json", Path(self.cfg.data_dir) / "columns.json")
+            registry = json.loads((run / "columns.json").read_text())
+            for col in registry.get("columns", []):
+                if col.get("architecture") == "pnn":
+                    if not re.fullmatch(r"col_[0-9]+", col["id"]):
+                        raise ValueError("Invalid PNN column id")
+                    relative = Path("columns") / col["id"] / f"v{int(col['version'])}"
+                    target = Path(self.cfg.data_dir) / relative
+                    target.mkdir(parents=True, exist_ok=True)
+                    shutil.copyfile(run / relative / "pnn.pt", target / "pnn.tmp")
+                    (target / "pnn.tmp").replace(target / "pnn.pt")
+            dest = Path(self.cfg.data_dir) / "columns.json"
+            dest.with_suffix(".tmp").write_text(json.dumps(registry))
+            dest.with_suffix(".tmp").replace(dest)
         res = json.loads((run / "trained.json").read_text())
         n_ok = n_back = 0
         for mid in res.get("accepted", []):

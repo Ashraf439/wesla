@@ -48,9 +48,14 @@ class ShortTermMemory:
         self._step = 0
 
     def add(self, role: str, text: str) -> None:
-        self._step += 1
-        vec = self.embedder.embed([text])[0]
-        self.turns.append(Turn(role, text, vec, self._step))
+        self.extend([(role, text)])
+
+    def extend(self, messages):
+        if messages:
+            vectors = self.embedder.embed([text for _, text in messages])
+            for (role, text), vec in zip(messages, vectors):
+                self._step += 1
+                self.turns.append(Turn(role, text, vec, self._step))
 
     def weights(self, query_vec: np.ndarray | None) -> list[float]:
         out = []
@@ -246,6 +251,11 @@ class LongTermMemory:
                 self.delete(item.id)
                 removed += 1
         return removed
+
+    def recent(self, offset: int, limit: int) -> list[dict]:
+        rows = self.db.execute("SELECT id, knowledge, status, sources FROM memory ORDER BY id DESC LIMIT ? OFFSET ?",
+                               (limit, offset))
+        return [dict(row) for row in rows]
 
     def stats(self) -> dict:
         rows = self.db.execute("SELECT status, COUNT(*) c FROM memory GROUP BY status").fetchall()

@@ -7,8 +7,8 @@ a live CPU app (laptop / HF Space), plus an offline GPU trainer (Kaggle / Colab)
 ```
 Query → Router → [Parametric | Memory | Web] → Extract + MinHash dedup → Verification
       → Dynamic RAG → Answer → Learning Judge → [Discard | Store (LTM) | Learn-queue]
-Learn-queue ──(HF dataset repo)──► Kaggle trainer: domain clustering → LoRA column (+EWC, replay,
-      frozen lateral blocks) → ΔPPL validation gate → accept / rollback ──► columns.json → app
+Learn-queue ──(HF dataset repo)──► Kaggle trainer: domain clustering → progressive column (+EWC, replay,
+      frozen parent columns) → ΔPPL validation gate → accept / rollback ──► columns.json → app
 ```
 
 ## Where each proposal component lives
@@ -22,13 +22,12 @@ Learn-queue ──(HF dataset repo)──► Kaggle trainer: domain clustering �
 | 4.E | Verification: authority, multi-source consensus, recency, NLI contradiction vs trusted memory | `wesla/verify.py` |
 | 4.F | **Learning Judge** L_s = w_r R + w_q Q + w_n N + w_u U + w_s S, τ1/τ2 tiers | `wesla/judge.py` |
 | 4.G | Adaptive PNN domain clustering (reuse if s* ≥ θ, new column only for large novel groups, cap) | `trainer/clustering.py` |
-| 4.H | LoRA column training + EWC (Fisher on LoRA params) + replay + ΔPPL ≤ 0.3 gate with rollback | `trainer/lora_ops.py`, `trainer/train.py`, `trainer/replay.py` |
+| 4.H | PNN adapter training + EWC (Fisher on trainable parameters) + replay + ΔPPL ≤ 0.3 gate with rollback | `trainer/lora_ops.py`, `trainer/train.py`, `trainer/replay.py` |
 | 4.I | Feedback → memory utility/reliability + source reputation only (never weights); retraction from queue | `WESLA.feedback` in `wesla/agent.py` |
 
-**PNN column = LoRA adapter.** "Lateral connections" are implemented as *frozen rank blocks*: a new
-column's adapter is `[w₁A₁; w₂A₂; A_new]`, `[B₁, B₂, B_new]`, which reproduces
-`Σ wᵢ·ΔWᵢ + ΔW_new` exactly while only the new block trains. The result is a normal PEFT adapter,
-so it exports to GGUF and runs in Ollama.
+**Progressive adapters.** Each column is a nonlinear residual adapter before the language model’s output head. A new column learns lateral projections of the hidden features of frozen parent columns. Its checkpoint contains its parents. The default trainer writes native PyTorch checkpoints; the app selects a column by embedding similarity and loads its matching Transformers base on first use. Budget RAM and disk for that base alongside Ollama. Legacy LoRA training is available with `--architecture lora` in a separate work directory.
+
+**Memory backends.** SQLite is the default. To supply another long-term store, set `memory.backend` to an installed Python `module:factory`. The factory accepts the memory configuration and embedder and implements `wesla.storage.MemoryStore`. Keep memory IDs stable when migrating because feedback and queued examples reference them. Browser history, uploaded files and trainer artifacts have separate storage.
 
 Design choices beyond the proposal text (all configurable in `config.toml`):
 - **Hard gates on Learn:** even with L_s ≥ τ2, a fact is only queued if S ≥ 0.5 (not volatile),
@@ -83,10 +82,14 @@ Run `python -m pytest -q` for the offline tests, `python -m wesla demo` for the 
   makes the console verbose too.
 
 ### Speed and follow-up questions
+
+Greetings, thanks, help, and single-operation integer addition, subtraction and multiplication
+have built-in replies. Short prompts such as “Explain photosynthesis in one sentence” can
+go directly to the model. The chat displays final-answer generation progressively and renders
+formatted text and sources when complete. Internal routing drafts stay hidden until accepted.
 - A web answer used to take 50–390 s, almost all of it in NLI verification of every chunk and in
   fetching pages one by one. Now pages are fetched in parallel with a deadline
-  (`search.fetch_budget_s`), only the `chunk.max_chunks` most query-relevant chunks are processed, the
-  web search starts while the router is still deciding, and NLI runs in one batch and only on the
+  (`search.fetch_budget_s`), only the `chunk.max_chunks` most query-relevant chunks are processed, web search starts only after the router selects the web route, and NLI runs in one batch and only on the
   chunks shown to the model. The remaining NLI checks and the Learning Judge run in a background thread
   after the answer is returned (`[learn] background`); the next question waits for them, so memory is
   never written twice at once. Latency varies with the CPU, model, network, and verification workload.
@@ -122,8 +125,7 @@ UI's route reason says "no logprobs from provider". Update Ollama if you see tha
   does not add them to the training queue.
 - **Training evidence** appears in a trainer run's `train.log`, `report_*.json`,
   and `trained.json`. Inspect the completed jobs and accepted IDs before importing a
-  run. An imported column also needs its exported Ollama adapter installed for model
-  routing to use it.
+  run. PNN imports need the matching Transformers base model available on the inference machine.
 
 ### Train on a supplied dataset
 
@@ -157,17 +159,15 @@ to mark as learned.
 1. In the app: `python -m wesla push-queue` (set `queue.hf_repo` and `HF_TOKEN`). This uploads
    `train_queue.jsonl` and `candidates.jsonl`.
 2. On Kaggle: open `notebooks/kaggle_trainer.ipynb` (GPU T4, Internet on, `HF_TOKEN` secret). It runs
-   a dry-run plan, the WESLA training run, the train-all baseline, the comparison table, GGUF export,
+   a dry-run plan, the WESLA training run, the train-all baseline, the comparison table, checkpoint inspection,
    and saves state back to the Hub.
    Or directly: `python -m trainer.train --hf-queue user/wesla-train-queue --workdir runs/wesla`
 3. Back on the laptop: download `runs/wesla`, then
    ```bash
-   cd runs/wesla/ollama && ollama create wesla-col_000 -f Modelfile.col_000
    python -m wesla sync runs/wesla
    ```
    Accepted items become `learned`; rolled-back items go back to `ltm` and RAG still serves them.
-   Queries close to a column's centroid now use that column's model; if the Ollama model isn't
-   created yet, the app falls back to the base model.
+   Queries close to a column’s centroid use its progressive checkpoint. Other queries use the configured base provider.
 
 ## Evaluation (what to report)
 

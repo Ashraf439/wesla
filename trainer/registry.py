@@ -1,4 +1,4 @@
-"""Column registry: one PNN column == one LoRA adapter over a frozen base model.
+"""Column registry: progressive adapters and legacy LoRA columns over a frozen base model.
 
 Written by the trainer, read by the live app (wesla/adapters.py). Pure Python.
 """
@@ -20,6 +20,7 @@ class Column:
     version: int = 0                     # 0 = created but never trained successfully
     adapter_dir: str = ""                # local path of the current accepted adapter
     ollama_model: str = ""
+    architecture: str = "lora"  # legacy registry default
     hf_repo: str = ""
     parents: list[str] = field(default_factory=list)   # lateral-transfer sources
     parent_weights: list[float] = field(default_factory=list)

@@ -18,7 +18,7 @@ import numpy as np
 
 from .boilerplate import boilerplate_reason
 from .embeddings import Embedder
-from .memory import LongTermMemory
+from .storage import MemoryStore
 from .log import get_logger
 from .types import Chunk, VerifiedChunk, domain_of, utcnow
 
@@ -131,7 +131,7 @@ def make_nli(use_nli: bool, model_name: str) -> NLIModel:
 
 # ------------------------------------------------------------ verifier
 class Verifier:
-    def __init__(self, embedder: Embedder, ltm: LongTermMemory, nli: NLIModel,
+    def __init__(self, embedder: Embedder, ltm: MemoryStore, nli: NLIModel,
                  reputation: SourceReputation, consensus_sim: float = 0.7, min_sources: int = 2,
                  contradiction_threshold: float = 0.8, recency_half_life_days: float = 365.0,
                  trusted_reliability: float = 0.6, contradiction_min_sim: float = 0.5,

@@ -44,6 +44,7 @@ nli_model = "cross-encoder/nli-deberta-v3-small"
 min_verified_score = 0.35
 
 [memory]
+backend = "sqlite"
 db_path = "data/ltm.sqlite"
 stm_turns = 8
 decay_half_life_days = 30.0

@@ -42,11 +42,13 @@ class AdapterRegistry:
         self.embedder = embedder
         self.base_model = base_model
         self.theta = 0.55
+        self.pnn_models = {}
         self.columns: list[ColumnInfo] = []
         self.reload()
 
     def reload(self) -> None:
         self.columns = []
+        self.pnn_models.clear()
         if not self.path.exists():
             return
         data = json.loads(self.path.read_text())
@@ -57,6 +59,11 @@ class AdapterRegistry:
                 log.warning("column %s centroid dim %d != embedder dim %d; skipped "
                             "(use the same embedder as the trainer)", c["id"], cen.shape[0], self.embedder.dim)
                 continue
+            if c.get("architecture") == "pnn":
+                key = f"pnn:{c['id']}:v{c['version']}"
+                path = self.path.parent / "columns" / c["id"] / f"v{int(c['version'])}"
+                self.pnn_models[key] = (data["base_model"], path)
+                c["ollama_model"] = key
             self.columns.append(ColumnInfo(c["id"], c.get("name", c["id"]), cen / (np.linalg.norm(cen) or 1),
                                            c.get("ollama_model", self.base_model), c.get("parents", []),
                                            int(c.get("version", 1))))

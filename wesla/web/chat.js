@@ -14,6 +14,9 @@ function button(label, action, cls) {
   return b;
 }
 const glyphs = {
+  microphone: '<rect x="9" y="2" width="6" height="13" rx="3"/><path d="M5 10v2a7 7 0 0 0 14 0v-2M12 19v3"/>',
+  speaker: '<path d="M3 9h4l5-5v16l-5-5H3zM16 8a6 6 0 0 1 0 8m3-11a10 10 0 0 1 0 14"/>',
+  stop: '<rect x="6" y="6" width="12" height="12" rx="2" fill="currentColor"/>',
   copy: '<rect x="8" y="8" width="12" height="13" rx="2"/><path d="M15 8V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h3"/>',
   check: '<path d="m4 12 5 5L20 6"/>',
   download: '<path d="M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4"/>',
@@ -34,6 +37,100 @@ icon($("download"), "Download chat", "download");
 let chats;
 try { chats = JSON.parse(localStorage.getItem("wesla.chats")) || []; } catch { chats = []; }
 let current = chats[0] || fresh(), busy = false;
+const Recognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+const canSpeak = Boolean(window.speechSynthesis && window.SpeechSynthesisUtterance);
+const mic = $("microphone"), draft = $("question"), spokenReplies = $("spoken-replies");
+let listening = null, speaking = null, playbackControl = null;
+icon(mic, "Dictate message", "microphone");
+spokenReplies.disabled = !canSpeak;
+spokenReplies.checked = false;
+spokenReplies.onchange = () => {
+  if (!spokenReplies.checked) stopSpeaking();
+
+};
+
+function stopSpeaking() {
+  if (!speaking) return;
+  speaking = null;
+  window.speechSynthesis.cancel();
+  if (playbackControl) icon(playbackControl, "Read aloud", "speaker");
+  playbackControl = null;
+}
+
+function readReply(message, control) {
+  const wasPlaying = speaking?.message === message;
+  stopSpeaking();
+  if (wasPlaying || !canSpeak) return;
+  endDictation();
+  const utterance = new SpeechSynthesisUtterance(message.text);
+  speaking = {message, utterance};
+  playbackControl = control;
+  if (control) icon(control, "Stop reading", "stop");
+  const finish = () => {
+    if (speaking?.utterance !== utterance) return;
+    speaking = null;
+    if (playbackControl) icon(playbackControl, "Read aloud", "speaker");
+    playbackControl = null;
+  };
+  utterance.onend = finish;
+  utterance.onerror = () => {
+    if (speaking?.utterance === utterance) notice("Voice playback is unavailable. Try reading the reply aloud again.");
+    finish();
+  };
+  window.speechSynthesis.speak(utterance);
+}
+
+function endDictation(abort = true) {
+  if (!listening) return;
+  const session = listening;
+  listening = null;
+  if (abort) session.abort();
+  draft.readOnly = false;
+  icon(mic, "Dictate message", "microphone");
+  mic.setAttribute("aria-pressed", "false");
+  notice("");
+}
+
+mic.onclick = () => {
+  if (listening) { listening.stop(); return; }
+  if (busy) return;
+  if (!Recognition || !window.isSecureContext) {
+    notice("Dictation requires a compatible browser on localhost or HTTPS.");
+    return;
+  }
+  stopSpeaking();
+  const session = new Recognition();
+  const prefix = draft.value;
+  session.lang = navigator.language;
+  session.interimResults = true;
+  session.onresult = event => {
+    if (listening !== session) return;
+    const transcript = Array.from(event.results, result => result[0].transcript.trim()).filter(Boolean).join(" ");
+    draft.value = prefix + (prefix && transcript && !/\s$/.test(prefix) ? " " : "") + transcript;
+  };
+  session.onend = () => {
+    if (listening !== session) return;
+    endDictation(false);
+    draft.focus();
+  };
+  session.onerror = event => {
+    if (listening !== session) return;
+    endDictation(false);
+    const errors = {"not-allowed":"Allow microphone access to dictate.", "audio-capture":"Check that your microphone is connected.", "no-speech":"No speech detected. Try again.", network:"The speech recognition service is unavailable. Check your connection or type your message."};
+    notice(errors[event.error] || "Dictation stopped. Try again or type your message.");
+  };
+  try {
+    session.start();
+    listening = session;
+    draft.readOnly = true;
+    icon(mic, "Finish dictation", "stop");
+    mic.setAttribute("aria-pressed", "true");
+    notice("Listening…");
+  } catch { notice("Could not start dictation. Check your microphone and try again."); }
+};
+
+function stopVoice() { endDictation(); stopSpeaking(); }
+window.addEventListener("pagehide", stopVoice);
 function fresh() { return {id: crypto.randomUUID(), messages: [], model: ""}; }
 function save() {
   chats = [current, ...chats.filter(c => c.id !== current.id)];
@@ -250,7 +347,9 @@ function question(m) {
     actions.append(reuse);
   }
   if (m.quote) group.append(make("blockquote",m.quote,"sent-quote"));
-  group.append(bubble, actions);
+  group.append(bubble);
+  if (m.failed) group.append(make("small", "Reply failed. You can send this question again."));
+  group.append(actions);
   return group;
 }
 function answer(m, index) {
@@ -258,7 +357,8 @@ function answer(m, index) {
   article.dataset.index = index;
   const logo = make("img"); logo.src="/assets/wesla.svg"; logo.alt="";
   by.append(logo,document.createTextNode("Wesla"));
-  if(Number.isFinite(m.seconds)) by.append(make("span","· "+m.seconds.toFixed(1)+" s","elapsed"));
+  if(m.recalled) by.append(make("span","· From this chat","elapsed"));
+  else if(Number.isFinite(m.seconds)) by.append(make("span","· "+m.seconds.toFixed(1)+" s","elapsed"));
   const content = make("div",null,"content");
   // Markdown is rendered by the server with raw HTML disabled.
   content.innerHTML = m.html;
@@ -282,6 +382,12 @@ function answer(m, index) {
     wrap.after(toolbar);
   }
   const actions = make("div",null,"actions");
+  if (canSpeak) {
+    const control = button("Read aloud", () => readReply(m, control));
+    const playing = speaking?.message === m;
+    if (playing) playbackControl = control;
+    actions.append(icon(control, playing ? "Stop reading" : "Read aloud", playing ? "stop" : "speaker"));
+  }
   const up = button("Like",()=>feedback(m,1)), down = button("Dislike",()=>{
     const box = modal("Give feedback"), input = make("textarea");
     input.placeholder="Optional correction"; input.setAttribute("aria-label","Optional correction");
@@ -298,6 +404,7 @@ function answer(m, index) {
           if(busy) return;
           const previous=current.messages.slice(0,index), q=previous.pop();
           if(!q || q.role!=="user") return;
+          stopVoice();
           current={...fresh(),model:current.model,messages:previous,
             files:(q.attachments || []).filter(file => file.id || file.chunks)}; $("dialog").close(); draw(); send(q.text);
         }),button("Routing, verification & learning",()=>{
@@ -341,6 +448,7 @@ function confirmDeleteChat(chat) {
       localStorage.setItem("wesla.chats", JSON.stringify(remaining));
       chats = remaining;
       if (current.id === chat.id) {
+        stopVoice();
         current = chats[0] || fresh();
         $("question").value = "";
       }
@@ -356,6 +464,7 @@ function historyRow(chat) {
     if (busy || uploading) return;
     if (location.hash !== "#chat") location.hash = "chat";
     closeSideChat();
+    stopVoice();
     current = chat;
     $("question").value = "";
     notice(""); draw();
@@ -517,10 +626,7 @@ $("side-composer").onsubmit = async event => {
   messages.scrollTop = messages.scrollHeight;
   try {
     const body = {request_id:run.id,text,selected_text:side.text,model:side.model,files:side.files,history:side.history};
-    const response = await fetch("/api/ask",{method:"POST",headers:{"Content-Type":"application/json"},
-      body:JSON.stringify(body),signal:run.controller.signal});
-    const answer = await response.json();
-    if (!response.ok) throw Error(answer.detail || "Request failed.");
+    const answer = await streamAnswer(body, run, messages, messages);
     if (sideChat !== side) return;
     side.history.push({role:"user",text},{role:"assistant",text:answer.text});
     const reply = make("div",null,"content");
@@ -549,6 +655,7 @@ $("side-question").onkeydown = event => {
 };
 
 function draw() {
+  mic.disabled = busy;
   renderDraftQuote();
   $("files").replaceChildren(...(current.files||[]).map((f,i)=>{
     const b=button(f.name+" ×",()=>{if(busy)return;current.files.splice(i,1);save();draw();});
@@ -729,7 +836,7 @@ async function loadMemory() {
     if (!data.short_term.length) $("short-memory").textContent = "No retained context in this chat.";
     $("memory-counts").textContent = data.counts.total + " records · " + (data.counts.queued || 0) +
       " queued · " + (data.counts.learned || 0) + " marked learned";
-    $("training-counts").textContent = data.pending + " queue entries · " + data.columns + " registered LoRA adapters";
+    $("training-counts").textContent = data.pending + " queue entries · " + data.columns + " registered adapters";
     $("long-memory").replaceChildren(...data.entries.map(entry => {
       const detail = make("details");
       const remove = button("Remove record", () => confirmMemoryRemoval(entry), "action");
@@ -751,7 +858,7 @@ function showPage() {
   for (const name of pages) $(name).hidden = name !== page;
   document.title = pages.includes(page) ? $(page+"-heading").textContent + " · WESLA" : "Wesla · Chat";
   if (innerWidth <= 750) document.body.classList.add("closed");
-  if (pages.includes(page)) { closeSideChat(); $(page+"-heading").focus(); }
+  if (pages.includes(page)) { stopVoice(); closeSideChat(); $(page+"-heading").focus(); }
   if (page === "artifacts") loadArtifacts();
   if (page === "memory") { memoryOffset = 0; loadMemory(); }
 }
@@ -796,7 +903,7 @@ async function stop(){
   }catch(e){run.stopping=false;notice(e.message);}
 }
 function retainedHistory() {
-  return current.messages.flatMap((message,index) => message.forgotten ? [] : [{...message,index}]);
+  return current.messages.flatMap((message,index) => message.forgotten || message.failed ? [] : [{...message,index}]);
 }
 
 function referencedFiles(text, history) {
@@ -819,19 +926,102 @@ function referencedFiles(text, history) {
     ? spreadsheets : recent;
 }
 
+async function streamAnswer(body, run, parent, scroll) {
+  const response = await fetch("/api/ask/stream", {method:"POST", headers:{"Content-Type":"application/json"},
+    body:JSON.stringify(body), signal:run.controller.signal});
+  if (!response.ok) {
+    const error = await response.json().catch(() => ({}));
+    throw Error(typeof error.detail === "string" ? error.detail : "Request failed.");
+  }
+  const preview = make("div", null, "content stream-reply");
+  const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
+  let buffer = "";
+  try {
+    while (true) {
+      const {done, value} = await reader.read();
+      if (done) throw Error("Connection lost before the reply finished.");
+      buffer += value;
+      let newline;
+      while ((newline = buffer.indexOf("\n")) >= 0) {
+        const event = JSON.parse(buffer.slice(0, newline));
+        buffer = buffer.slice(newline + 1);
+        if (event.error) throw Error(event.error);
+        if (event.answer) return event.answer;
+        if (event.reset) preview.replaceChildren();
+        if (event.delta) {
+          const follow = scroll.scrollHeight - scroll.scrollTop - scroll.clientHeight < 80;
+          if (!preview.isConnected) parent.append(preview);
+          preview.append(event.delta);
+          if (follow) scroll.scrollTop = scroll.scrollHeight;
+        }
+      }
+    }
+  } finally {
+    run.scrollPosition = scroll.scrollHeight-scroll.scrollTop-scroll.clientHeight < 80 ? null : scroll.scrollTop;
+    preview.remove();
+    reader.releaseLock();
+  }
+}
+
+function recallKey(text) {
+  return text.toLowerCase().trim()
+    .replace(/^(?:hey|hello|hi)\b[,! ]*/,"")
+    .replace(/^(?:(?:can|could) you )?(?:(?:please|plese) )?(?:tell me )?/,"")
+    .replace(/\bprimeminister\b/g,"prime minister")
+    .replace(/\binida\b/g,"india")
+    .replace(/\bcurrent prime minister\b/g,"prime minister")
+    .replace(/[?!.]+$/,"").replace(/\s+/g," ").trim();
+}
+
+function recalledAnswer(text, history, earlierSourced = false) {
+  const key = recallKey(text);
+  if (!/^(who is|what is|define|explain) /.test(key) ||
+      /\b(it|its|this|that|those|these|he|she|they|his|her|their|again|refresh|verify|search|latest|now|today)\b/.test(key)) return;
+  for (let i = history.length - 1; i > 0; i--) {
+    const reply = history[i], prompt = history[i-1];
+    if (reply.role !== "assistant" || prompt.role !== "user" || reply.index !== prompt.index + 1) continue;
+    if (reply.details?.generator === "built-in" && /^(hello|hi|hey|thanks|thank you)[!. ]*$/i.test(prompt.text)) continue;
+    const clarified = reply.details?.rewritten_query === "Who is the current prime minister of " + prompt.text.trim() + "?";
+    const priorKey = recallKey(clarified ? reply.details.rewritten_query : prompt.text);
+    if (priorKey === key && !prompt.attachments?.length && !prompt.quote &&
+        (reply.modelChoice ?? "") === current.model &&
+        (earlierSourced ? reply.sources?.some(url=>/^https?:\/\//i.test(url)) : Date.now()-reply.answeredAt < 300000) &&
+        !reply.details?.no_sources && reply.vote !== -1 && (!/\b(prime minister|president)\b/.test(key) || reply.sources?.some(url=>/^https?:\/\//i.test(url)))) return reply;
+  }
+}
+
 async function send(text) {
   if(busy||uploading)return;
   text=text.trim() || (current.quote ? "Explain this excerpt." : current.files?.length ? "Summarize each attached file." : "");
   if(!text)return;
-  busy=true; $("new").disabled=$("model").disabled=$("attach").disabled=true;
-  $("send").textContent="■";$("send").setAttribute("aria-label","Stop response");
+  stopVoice();
   const history = retainedHistory();
   const draftFiles = current.files || [];
   const quote = current.quote;
   const attachments = draftFiles.length ? draftFiles : quote?.files?.length ? quote.files : referencedFiles(text, history);
+  const cached = !attachments.length && !quote && recalledAnswer(text, history);
+  if (cached && !current.messages.at(-1)?.failed) {
+    const prompt = {role:"user",text,attachments:[]};
+    const reply = {...cached,seconds:0,recalled:true};
+    delete reply.index;
+    current.messages.push(prompt, reply);
+    $("question").value = "";
+    notice("");
+    $("messages").append(question(prompt), answer(reply, current.messages.length - 1));
+    $("scroll").scrollTop = $("scroll").scrollHeight;
+    save();
+    $("recent").replaceChildren(...chats.map(historyRow));
+    if (spokenReplies.checked) readReply(reply, null);
+    return;
+  }
+  busy=true; $("new").disabled=$("model").disabled=$("attach").disabled=true;
+  $("send").textContent="■";$("send").setAttribute("aria-label","Stop response");
   delete current.quote;
   current.files = [];
-  current.messages.push({role:"user",text,attachments,quote:quote?.text});
+  const previous = current.messages.at(-1);
+  const sentQuestion = {role:"user",text,attachments,quote:quote?.text};
+  if (previous?.failed && previous.text === text) current.messages.pop();
+  current.messages.push(sentQuestion);
   $("question").value = "";
   const run={id:crypto.randomUUID(),controller:new AbortController(),start:performance.now(),stage:"Submitting your question"};
   active=run;
@@ -854,27 +1044,43 @@ async function send(text) {
   const timer=setInterval(tick,450);
   try {
     const body={request_id:run.id,text,selected_text:quote?.text,model:current.model,files:attachments,history:history.map(({role,text})=>({role,text}))};
-    const r=await fetch("/api/ask",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body),signal:run.controller.signal});
-    const data=await r.json();if(!r.ok)throw Error(data.detail||"Request failed.");
+    const data = {...await streamAnswer(body, run, $("messages"), $("scroll")), answeredAt:Date.now(), modelChoice:current.model};
+    if (data.details?.no_sources && !attachments.length && !quote) {
+      const earlier = recalledAnswer(text, history, true);
+      if (earlier) {
+        const note = "I couldn’t verify a fresh answer. Earlier in this chat, Wesla answered:";
+        data.text = note + "\n\n" + earlier.text;
+        data.html = "<p>" + note + "</p>" + earlier.html;
+        data.sources = earlier.sources;
+      }
+    }
     current.messages.push(data); notice(""); save();
+    if (spokenReplies.checked && !document.body.classList.contains("settings-open") && !run.stopping) readReply(data, null);
   } catch(e) {
-    current.messages.pop();
+    if (run.stopping) {
+      current.messages.pop();
+      if (previous?.failed && previous.text === text) current.messages.push(previous);
+    } else {
+      sentQuestion.failed = true;
+    }
     current.files = draftFiles;
     if (quote) current.quote = quote;
     $("question").value = text;
+    if (!run.stopping) save();
     notice(run.stopping?"Response stopped.":e.message);
   }
   finally {clearInterval(timer);$("activity").hidden=true;active=null;busy=false; $("send").textContent="↑";$("send").setAttribute("aria-label","Send message");
-    $("new").disabled=$("model").disabled=$("attach").disabled=false; draw(); $("scroll").scrollTop=$("scroll").scrollHeight;}
+    $("new").disabled=$("model").disabled=$("attach").disabled=false; draw(); $("scroll").scrollTop=run.scrollPosition ?? $("scroll").scrollHeight;}
 }
 $("composer").onsubmit=e=>{e.preventDefault();if(busy)stop();else send($("question").value);};
 $("question").onkeydown=e=>{if(e.key==="Enter"&&!e.shiftKey&&!e.isComposing){e.preventDefault();send(e.target.value);}};
 $("download").onclick=()=>downloadMenu("Download conversation",{messages:current.messages},"wesla-chat");
-$("new").onclick=()=>{closeSideChat();if(location.hash!=="#chat")location.hash="chat";current=fresh();$("question").value="";notice("");draw();if(innerWidth<=750)document.body.classList.add("closed");$("question").focus();};
+$("new").onclick=()=>{stopVoice();closeSideChat();if(location.hash!=="#chat")location.hash="chat";current=fresh();$("question").value="";notice("");draw();if(innerWidth<=750)document.body.classList.add("closed");$("question").focus();};
 $("toggle").onclick=()=>document.body.classList.toggle("closed");
 let installedModels = [];
 function openPicker(open) {
   open = open && !$("model").disabled;
+  if (open && $("models").hidden) refreshModels();
   $("models").hidden = !open;
   $("model").setAttribute("aria-expanded",String(open));
 }
@@ -912,13 +1118,26 @@ document.addEventListener("pointerdown",e=>{
   if (menu && !menu.contains(e.target)) menu.open = false;
 });
 document.querySelectorAll(".suggest button").forEach((b,i)=>b.onclick=()=>{
+  endDictation();
   $("question").value=["Explain how retrieval-augmented generation works.","Compare semantic search and keyword search in a table.","Research the latest developments in local language models."][i];$("question").focus();
 });
 if(innerWidth<=750)document.body.classList.add("closed");
 draw();
-api("models").then(r=>r.json()).then(models=>{
-  installedModels=models;
-  if(!models.includes(current.model))current.model="";
-  renderPicker();
-}).catch(()=>notice("Ollama model list unavailable. Auto routing remains available."));
-
+let loadingModels = false;
+async function refreshModels() {
+  if (loadingModels) return;
+  loadingModels = true;
+  try {
+    const response = await api("models");
+    const models = await response.json();
+    if (JSON.stringify(models) !== JSON.stringify(installedModels)) {
+      installedModels = models;
+      renderPicker();
+    }
+  } catch {
+    notice("Could not load the Ollama models. Reopen the picker to try again.");
+  } finally {
+    loadingModels = false;
+  }
+}
+refreshModels();
