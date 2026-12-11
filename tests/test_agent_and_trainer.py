@@ -218,3 +218,19 @@ def test_unverified_current_fact_does_not_generate_stale_answer(tmp_path):
     ans = agent.ask("Who is the current president of France?")
     assert ans.debug["no_sources"] and not ans.sources
     assert "verify" in ans.text and not agent.llm.primary.calls
+
+
+def test_recheck_queue_retracts_items_the_current_judge_rejects(tmp_path):
+    a = make_agent(tmp_path, RESULTS)
+    a.ask("what is elastic weight consolidation")
+    [rec] = a.queue.pending()
+    assert a.recheck_queue() and a.queue.pending()          # still a stable fact: kept
+    # simulate an item queued by an older judge: its text is now volatile
+    item = a.ltm.get(rec["memory_id"])
+    item.knowledge = "The richest man in 2026 is reportedly worth $480 billion as of today, latest rankings say."
+    a.ltm.update(item)
+    dry = a.recheck_queue(dry_run=True)
+    assert dry[0]["action"] == "retract" and a.queue.pending()   # dry run changes nothing
+    a.recheck_queue()
+    assert a.queue.pending() == [] and read_queue(str(tmp_path / "train_queue.jsonl"), None) == []
+    assert a.ltm.get(rec["memory_id"]).status == "ltm"
