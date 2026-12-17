@@ -234,9 +234,13 @@ function sendAudio(session, force = false) {
     .then(async r => {
       const data = await r.json().catch(() => ({}));
       if (!r.ok) throw Error(typeof data.detail === "string" ? data.detail : "Dictation failed (" + r.status + ").");
-      if (listening === session && !session.ending) { session.view = data; renderDictation(session); }
+      if (listening === session && !session.discard) { session.view = data; renderDictation(session); }
     })
-    .catch(error => { if (listening === session) { notice(error.message); endDictation(true); } })
+    .catch(error => {
+      if (listening !== session) return;
+      if (session.ending) throw error;            // finishing: finishLive says what went wrong
+      notice(error.message); endDictation(true);
+    })
     .finally(() => { session.sending = null; });
   return session.sending;
 }
@@ -271,37 +275,41 @@ function renderDictation(session, finalText) {
 }
 
 async function finishLive(session) {
-  if (session.ending) return;
+  if (session.ending) return;                     // already finishing; Esc meanwhile sets discard, checked below
   session.ending = true;
   clearInterval(session.timer);
   session.stream.getTracks().forEach(track => track.stop());
   session.audio.close();
+  if (!session.discard) {
+    transcribing = true;
+    mic.classList.remove("recording"); mic.classList.add("transcribing");
+    mic.disabled = true;
+    notice("Writing the last words…");
+    try {
+      await session.sending?.catch(() => {});
+      if (session.pendingSize && !session.discard) await sendAudio(session, true);
+      if (!session.discard) {
+        const view = await (await api("speech/" + session.id + "/finish", {keep: spellingOn() ? keptWords() : ["*"]})).json();
+        session.view = view;
+        renderDictation(session, view.text || "");
+        notice((view.changes || []).length ? "Spelling corrected: " + view.changes.slice(-3).map(c => c.from + " → " + c.to).join(", ") : "");
+      }
+    } catch (error) {
+      if (!session.discard) notice(error.message);
+    } finally {
+      transcribing = false;
+    }
+  }
   if (session.discard) {
-    listening = null;
     api("speech/" + session.id + "/cancel", {}).catch(() => {});
     draft.value = session.prefix;
-    leaveDictation(); micIdle(); notice(""); growComposer();
-    return;
+    notice("");
   }
-  transcribing = true;
-  mic.classList.remove("recording"); mic.classList.add("transcribing");
-  mic.disabled = true;
-  notice("Writing the last words…");
-  try {
-    await session.sending;
-    if (session.pendingSize) { session.ending = false; await sendAudio(session, true); session.ending = true; }
-    const r = await api("speech/" + session.id + "/finish", {keep: spellingOn() ? keptWords() : ["*"]});
-    const view = await r.json();
-    session.view = view;
-    renderDictation(session, view.text || "");
-    notice((view.changes || []).length ? "Spelling corrected: " + view.changes.slice(-3).map(c => c.from + " → " + c.to).join(", ") : "");
-  } catch (error) {
-    notice(error.message);
-  } finally {
-    listening = null;
-    transcribing = false;
-    leaveDictation();
-    micIdle();
+  listening = null;
+  leaveDictation();
+  micIdle();
+  growComposer();
+  if (!session.discard) {
     draft.focus();
     draft.setSelectionRange(draft.value.length, draft.value.length);
   }

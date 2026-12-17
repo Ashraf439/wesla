@@ -26,16 +26,8 @@ from .log import get_logger
 log = get_logger(__name__)
 
 # ---------- what to suggest ----------
-# name, size (GB on disk), RAM it wants (GB), what it is for, which role it fills
-OLLAMA_SUGGESTIONS = [
-    dict(name="llama3.2:1b", size=1.3, ram=4, role="base", why="Fast everyday answers. WESLA's learning model: needed for learning."),
-    dict(name="llama3.2:3b", size=2.0, ram=8, role="chat", why="Better answers for health, documents and longer questions."),
-    dict(name="qwen2.5-coder:3b", size=1.9, ram=8, role="code", why="Writes and fixes code."),
-    dict(name="qwen3-vl:2b-instruct", size=1.9, ram=8, role="vision", why="Reads photos, screenshots and medicine packs."),
-    dict(name="qwen2.5-coder:7b", size=4.7, ram=16, role="code", why="Stronger coding, slower on a CPU."),
-    dict(name="llama3.1:8b", size=4.9, ram=16, role="chat", why="Stronger answers, slower on a CPU."),
-    dict(name="gemma3:4b", size=3.3, ram=12, role="chat", why="Good answers and can read photos."),
-]
+# every model WESLA suggests, best first within a job; hardware.suggest() picks those that suit this computer
+from .hardware import CATALOG as OLLAMA_SUGGESTIONS  # noqa: E402
 PICTURE_MODELS = {
     "hyper-sd": dict(name="Hyper-SD SDXL 1-step (best)", size=4.6, ram=12,
                      why="Detailed 640x640 pictures in about 15 s on a CPU. Also needs a 1.3 GB picture environment.",
@@ -53,20 +45,16 @@ SKILL_REPOS = ["obra/superpowers", "mattpocock/skills", "addyosmani/agent-skills
 
 
 def ram_gb() -> float:
-    try:
-        import psutil
-        return round(psutil.virtual_memory().total / 2**30, 1)
-    except Exception:
-        return 0.0
+    from . import hardware
+    return hardware.scan()["ram_gb"]
 
 
-def recommended(ram: float) -> list[str]:
-    """What the Setup page ticks for this computer."""
-    if ram and ram < 6:
-        return ["llama3.2:1b"]
-    if ram and ram < 12:
-        return ["llama3.2:1b", "llama3.2:3b", "qwen2.5-coder:3b"]
-    return ["llama3.2:1b", "llama3.2:3b", "qwen2.5-coder:3b", "qwen3-vl:2b-instruct"]
+def recommended(ram: float, cores: int = 8, free_gb: float = 500.0) -> list[str]:
+    """The models ticked for a computer with this much memory and no graphics card Ollama uses."""
+    from . import hardware
+    hw = dict(ram_gb=ram, cpu=dict(name="", cores=cores, threads=cores), gpus=[], gpu=None, runs_on="cpu",
+              disk=dict(drive="C:", free_gb=free_gb))
+    return hardware.suggest(hw)["picks"]
 
 
 # ---------- jobs ----------
@@ -407,6 +395,13 @@ def _count(folder: Path) -> int:
 def _download_repo(job: Job, spec: dict) -> int:
     """One repository's skills: Markdown, CSV and licence files only, nothing that runs. Returns how many."""
     url = f"https://codeload.github.com/{spec['owner']}/{spec['name']}/zip/{spec['ref']}"
+    try:
+        return _fetch_repo(job, spec, url)
+    except (requests.ConnectionError, requests.Timeout):
+        raise RuntimeError("Couldn't reach GitHub to download the skills. Check the internet connection, then press Try again.") from None
+
+
+def _fetch_repo(job: Job, spec: dict, url: str) -> int:
     with requests.get(url, stream=True, timeout=(15, 120)) as r:
         if r.status_code == 404:
             raise RuntimeError(f"{spec['repo']} wasn't found on GitHub (it must be a public repository).")
@@ -460,20 +455,45 @@ def user_repos() -> list[dict]:
     return [r for r in (load_settings().get("skill_repos") or []) if isinstance(r, dict) and r.get("repo")]
 
 
+def removed_builtin() -> set[str]:
+    """Built-in repositories the user removed: WESLA doesn't download them again until they are added back."""
+    from .providers import load_settings
+    return {r for r in (load_settings().get("skills_removed") or []) if r in SKILL_REPOS}
+
+
+def _set_removed(removed: set[str]) -> None:
+    from .providers import save_settings
+    save_settings({"skills_removed": sorted(removed) or None})
+
+
 def skill_repos() -> list[dict]:
     """Every skills repository WESLA has, the 9 it comes with and those the user added."""
     added = {r["repo"]: r for r in user_repos()}
+    removed = removed_builtin()
     out = []
     for repo in SKILL_REPOS + [r for r in added if r not in SKILL_REPOS]:
-        out.append(dict(repo=repo, skills=_count(_skill_folder(repo)), builtin=repo in SKILL_REPOS,
+        out.append(dict(repo=repo, skills=_count(_skill_folder(repo)), builtin=repo in SKILL_REPOS, removed=repo in removed,
                         url=f"https://github.com/{repo}" + (f"/tree/{added[repo]['ref']}/{added[repo]['path']}" if repo in added and added[repo].get("path") else "")))
     return out
 
 
-def install_skills() -> Job:
-    """Update every skills repository: the built-in ones and those the user added."""
+def missing_builtin() -> list[str]:
+    return [r for r in SKILL_REPOS if r not in removed_builtin() and not _count(_skill_folder(r))]
+
+
+def ensure_skills() -> Job | None:
+    """At start: download the built-in skills that aren't here yet (the first start, or after a failed download)."""
+    busy = any(j.kind == "skills" and j.status in ("running", "paused") for j in JOBS.values())
+    return None if busy or not missing_builtin() else install_skills(only_missing=True)
+
+
+def install_skills(only_missing: bool = False) -> Job:
+    """Update every skills repository: the built-in ones (except those the user removed) and those the user added."""
     def work(job: Job):
-        specs = [parse_repo(r) for r in SKILL_REPOS] + [r for r in user_repos() if r["repo"] not in SKILL_REPOS]
+        removed = removed_builtin()
+        specs = [parse_repo(r) for r in SKILL_REPOS if r not in removed] + [r for r in user_repos() if r["repo"] not in SKILL_REPOS]
+        if only_missing:
+            specs = [s for s in specs if s["repo"] in missing_builtin()]
         job.total = len(specs)
         start_at = job.state.get("next", 0)
         for i, spec in enumerate(specs[start_at:], start_at):
@@ -506,6 +526,8 @@ def add_skill_repo(text: str) -> Job:
         repos = [r for r in user_repos() if r["repo"] != spec["repo"]] + [spec]
         if spec["repo"] not in SKILL_REPOS:
             save_settings({"skill_repos": repos})
+        else:                                          # a built-in one the user had removed comes back
+            _set_removed(removed_builtin() - {spec["repo"]})
         _reindex()
         job.done = 1
         job.state["found"] = found
@@ -518,5 +540,8 @@ def remove_skill_repo(repo: str) -> None:
     if repo not in {r["repo"] for r in skill_repos()}:
         raise KeyError(repo)
     shutil.rmtree(_skill_folder(repo), ignore_errors=True)
-    save_settings({"skill_repos": [r for r in user_repos() if r["repo"] != repo]})
+    if repo in SKILL_REPOS:
+        _set_removed(removed_builtin() | {repo})
+    else:
+        save_settings({"skill_repos": [r for r in user_repos() if r["repo"] != repo]})
     _reindex()

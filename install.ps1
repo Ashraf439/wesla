@@ -8,6 +8,8 @@
 #   2. Installs Ollama (winget), which runs the AI models on this computer.
 #   3. Makes WESLA's own Python environment in %LOCALAPPDATA%\WESLA and installs WESLA from GitHub into it.
 #   4. Adds the `wesla` command (a small wesla.cmd in %LOCALAPPDATA%\WESLA\bin, put on your user PATH).
+#   5. Checks this computer (processor, memory, graphics card, disk) and shows the models that suit it.
+# No models are downloaded here: WESLA's Setup page ticks the suggested ones and you choose.
 # Your chats, memory and models go to %USERPROFILE%\.wesla. Nothing is sent anywhere.
 # Run it again any time to update WESLA. To remove WESLA: delete those two folders.
 
@@ -93,10 +95,13 @@ elseif (-not (($userPath -split ";") -contains $Bin)) {
 }
 Refresh-Path
 
+Step "This computer"
+try { & "$Venv\Scripts\wesla.exe" scan | Out-Host } catch { Say "Couldn't check this computer: $_" }
+
 Write-Host ""
 Write-Host "  WESLA is installed." -ForegroundColor Green
 Write-Host "  Open a new cmd window and type:  wesla"
-Write-Host "  The WESLA page opens in your browser. Its Setup page downloads the models you choose."
+Write-Host "  The WESLA page opens in your browser. Its Setup page ticks the models above; you choose what to download."
 Write-Host "  Update later with:  wesla update"
 Write-Host ""
 if ($env:WESLA_NO_START -ne "1") {

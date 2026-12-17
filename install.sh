@@ -31,4 +31,8 @@ say "Installing WESLA and its libraries (about 1.5 GB the first time)..."
 "$APP/venv/bin/uv" pip install --python "$APP/venv/bin/python" --upgrade "$SOURCE"
 ln -sf "$APP/venv/bin/wesla" "$BIN/wesla"
 case ":$PATH:" in *":$BIN:"*) ;; *) say "Add $BIN to your PATH (e.g. in ~/.bashrc: export PATH=\"\$HOME/.local/bin:\$PATH\")";; esac
+printf '\n'
+"$APP/venv/bin/wesla" scan || true
+printf '\n'
 say "WESLA is installed. Run: wesla"
+say "The WESLA page opens in your browser. Its Setup page ticks the models above; you choose what to download."

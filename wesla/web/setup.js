@@ -2,7 +2,7 @@
 // The Setup page (first run) and Settings › Models: download and delete Ollama models, choose which model
 // does what, add cloud models with an API key (kept in the system's credential store), pictures and skills.
 (() => {
-const GB = n => n < 1 ? Math.round(n * 1024) + " MB" : (n >= 10 ? Math.round(n) : Math.round(n * 10) / 10) + " GB";
+const GB = n => n < 0.95 ? Math.round(n * 1000) + " MB" : (n >= 10 ? Math.round(n) : Math.round(n * 10) / 10) + " GB";
 const ROLE_LABELS = {
   base: ["Everyday answers", "The default model. WESLA's learning attaches to it, so it must be on this computer."],
   chat: ["Careful answers", "Used for health questions, documents and files."],
@@ -136,7 +136,8 @@ function downloadBox() {
   input.onkeydown = e => { if (e.key === "Enter") { e.preventDefault(); go(); } };
   return el("div", {class: "pull-box"}, input, options, button("Download", go, "action primary"),
     el("p", {class: "settings-note"}, "Any model from ", el("a", {href: "https://ollama.com/library", target: "_blank", rel: "noopener", text: "ollama.com/library"}),
-      " works. Pick one that fits this computer's " + GB(status.ram_gb) + " of memory: a model needs about its size in free memory."));
+      " works. A model needs a little more than its size in free memory" +
+      (status.computer.gpu ? " (on the graphics card, " + GB(status.computer.gpu.vram_gb || status.ram_gb) + ", to run fast)." : ".")));
 }
 function installedTable() {
   const models = status.ollama.models.filter(m => !m.name.startsWith("wesla-col"));
@@ -241,6 +242,30 @@ async function showCloudModels(p, box, known) {
   box.replaceChildren(el("p", {class: "settings-note", text: "Tick the models to show in the model picker:"}), filter, list);
 }
 
+// ---------- this computer ----------
+// WESLA reads the processor, memory, graphics card and free disk, and suggests the models that run well on them.
+function computerBlock() {
+  const c = status.computer;
+  return el("div", {class: "computer"},
+    el("dl", {class: "computer-specs"}, ...c.lines.flatMap(([label, text]) => [el("dt", {text: label}), el("dd", {text})])),
+    ...status.advice.notes.map(n => el("p", {class: "settings-note", text: n})));
+}
+function suggestedBlock() {
+  const picks = status.advice.models.filter(m => m.recommended);
+  const missing = picks.filter(m => !isInstalled(m.name));
+  const size = missing.reduce((s, m) => s + m.size, 0);
+  return el("div", {}, computerBlock(),
+    ...picks.map(m => el("div", {class: "option-row"},
+      el("div", {}, el("strong", {text: m.name}),
+        el("span", {class: "settings-note", text: " " + ROLE_LABELS[m.role][0] + " · " + GB(m.size) + " · " + m.why})),
+      isInstalled(m.name) ? el("span", {class: "badge on", text: "on this computer"})
+        : button("Download", () => start("ollama/pull", {name: m.name}), "action"))),
+    missing.length > 1 ? el("div", {class: "setup-actions"}, button("Download the suggested models (" + GB(size) + ")", async () => {
+      for (const m of missing) await start("ollama/pull", {name: m.name});
+      await chooseRoles(missing.map(m => m.name));
+    }, "action primary")) : null);
+}
+
 // ---------- pictures and skills ----------
 function picturesBlock() {
   const pic = status.pictures;
@@ -263,12 +288,14 @@ function skillsBlock() {
     input.value = "";
   };
   input.onkeydown = e => { if (e.key === "Enter") { e.preventDefault(); add(); } };
-  const rows = status.skill_repos.filter(r => r.skills || !r.builtin).map(r => el("tr", {},
+  const rows = status.skill_repos.filter(r => r.skills || !r.builtin || r.removed).map(r => el("tr", {class: r.removed ? "removed" : ""},
     el("td", {}, el("a", {href: r.url, target: "_blank", rel: "noopener", text: r.repo})),
-    el("td", {text: r.skills + (r.skills === 1 ? " skill" : " skills")}),
-    el("td", {class: "model-actions"}, r.builtin ? el("span", {class: "badge", text: "built in"}) :
+    el("td", {text: r.removed ? "removed" : r.skills + (r.skills === 1 ? " skill" : " skills")}),
+    el("td", {class: "model-actions"}, r.builtin ? el("span", {class: "badge", text: "built in"}) : null,
+      r.removed ? button("Add back", () => start("skills/add", {repo: r.repo}), "action") :
       button("Remove", async () => {
-        if (!confirm("Remove the skills from " + r.repo + "?")) return;
+        const why = r.builtin ? " They are built in: WESLA won't download them again unless you add them back here." : "";
+        if (!confirm("Remove the skills from " + r.repo + "?" + why)) return;
         await api("skills/remove", {repo: r.repo});
         notice("Removed the skills from " + r.repo + ".");
         await load(); redraw();
@@ -276,7 +303,8 @@ function skillsBlock() {
   return el("div", {},
     el("div", {class: "option-row"},
       el("div", {}, el("strong", {text: status.skills ? status.skills + " skills ready" : "No skills yet"}),
-        el("span", {class: "settings-note", text: " Guides WESLA follows when a question or a coding request fits one."})),
+        el("span", {class: "settings-note", text: " Guides WESLA follows when a question or a coding request fits one. " +
+          "The built-in ones download by themselves; remove any you don't want."})),
       button(status.skills ? "Update all" : "Download", () => start("skills/download", {}), "action")),
     rows.length ? el("table", {class: "model-table"}, el("tbody", {}, ...rows)) : null,
     el("h4", {class: "small-heading", text: "Add skills from GitHub"}),
@@ -293,6 +321,7 @@ function settingsPage() {
   box.replaceChildren(
     el("ul", {class: "job-list", hidden: true}),
     ...(ollamaBlock() ? [ollamaBlock()] : []),
+    section("This computer", suggestedBlock()),
     section("Which model does what", rolesBlock()),
     section("Models on this computer", installedTable(), status.ollama.running ? downloadBox() : null),
     section("Cloud models", el("p", {class: "settings-note", text: "Use a model from a cloud provider with your own API key. Questions you send to a cloud model leave this computer."}), cloudBlock()),
@@ -306,20 +335,27 @@ function setupPage() {
   const total = () => [...body.querySelectorAll("input[data-size]:checked")].reduce((s, b) => s + +b.dataset.size, 0);
   const goButton = el("button", {type: "button", class: "action primary big"});
   const update = () => { const t = total(); goButton.textContent = t ? "Download " + GB(t) : "Nothing to download"; goButton.disabled = !t; };
-  const choice = (key, title, size, why, checked, ready, warn) => {
+  const choice = (key, title, size, why, checked, ready, warn, fit, readyText) => {
     const box = el("input", {type: "checkbox", "data-key": key, "data-size": ready ? 0 : size});
     box.checked = !ready && checked; box.disabled = ready; box.onchange = update;
-    return el("label", {class: "setup-choice" + (ready ? " ready" : "")}, box,
-      el("span", {class: "choice-text"}, el("strong", {text: title}), el("span", {text: why + (warn ? " " + warn : "")})),
-      el("span", {class: "choice-size", text: ready ? "Ready" : GB(size)}));
+    return el("label", {class: "setup-choice" + (ready ? " ready" : "") + (fit ? " fit-" + fit : "")}, box,
+      el("span", {class: "choice-text"}, el("strong", {text: title}), el("span", {text: why}),
+        warn ? el("span", {class: "choice-fit", text: warn}) : null),
+      el("span", {class: "choice-size", text: ready ? readyText || "Ready" : GB(size)}));
   };
   const ram = status.ram_gb;
-  const models = status.suggestions.map(s => choice("ollama:" + s.name, s.name, s.size, s.why, fits.has(s.name), isInstalled(s.name),
-    ram && ram + 1 < s.ram ? "Too big for this computer's memory." : ""));
+  const model = m => choice("ollama:" + m.name, m.name, m.size, ROLE_LABELS[m.role][0] + ". " + m.why, fits.has(m.name),
+    isInstalled(m.name), isInstalled(m.name) ? "" : m.note, m.fit, "On this computer");
+  const all = status.advice.models;
+  const runs = all.filter(m => !fits.has(m.name) && ["fast", "slow"].includes(m.fit));
+  const tooBig = all.filter(m => !fits.has(m.name) && !["fast", "slow"].includes(m.fit));
   const pics = status.pictures;
   const picture = Object.entries(pics.models).map(([id, m]) => choice("picture:" + id, m.name, m.size + (id === "hyper-sd" ? 1.3 : 0), m.why,
     false, id === "hyper-sd" ? pics.best : pics.fallback, ram && ram + 1 < m.ram ? "Needs about " + m.ram + " GB of memory." : ""));
-  const skills = choice("skills", "Coding and design skills", 0.01, "Guides WESLA follows when it writes code or makes slides.", !status.skills, status.skills > 0);
+  const skillsBusy = status.jobs.some(j => j.kind === "skills" && ["running", "paused"].includes(j.status));
+  const skills = choice("skills", "Built-in skills", 0.01, "Guides WESLA follows when it writes code, designs pages or makes slides. " +
+    "They download by themselves; remove any later in Settings.", !status.skills, status.skills > 0 || skillsBusy, "", "",
+    skillsBusy ? "Downloading" : "Ready");
   goButton.onclick = async () => {
     const picked = [...body.querySelectorAll("input[data-key]:checked")].map(b => b.dataset.key);
     goButton.disabled = true;
@@ -334,10 +370,15 @@ function setupPage() {
     } finally { update(); }
   };
   body.replaceChildren(
-    el("p", {class: "setup-lead", text: "WESLA runs on this computer: your questions and files stay here. Choose the models to download. " +
-      (ram ? "This computer has " + GB(ram) + " of memory; the ticked models fit it." : "")}),
+    el("p", {class: "setup-lead", text: "WESLA runs on this computer: your questions and files stay here. It checked this computer " +
+      "and ticked the models that suit it. You decide: untick any, or tick others."}),
     ...(ollamaBlock() ? [ollamaBlock()] : []),
-    el("h2", {text: "Language models"}), el("div", {class: "setup-choices"}, ...models),
+    el("h2", {text: "This computer"}), computerBlock(),
+    el("h2", {text: "Language models"}), el("div", {class: "setup-choices"}, ...all.filter(m => fits.has(m.name)).map(model)),
+    runs.length ? el("h3", {class: "small-heading", text: "Other models that run on this computer"}) : null,
+    runs.length ? el("div", {class: "setup-choices"}, ...runs.map(model)) : null,
+    tooBig.length ? el("details", {class: "too-big"}, el("summary", {text: "Too big for this computer (" + tooBig.length + ")"}),
+      el("div", {class: "setup-choices"}, ...tooBig.map(model))) : null,
     el("p", {class: "settings-note"}, "Want another model, or a cloud model with an API key? Add it later in ", el("a", {href: "#settings", text: "Settings › Models"}), "."),
     el("h2", {text: "Pictures (optional)"}), el("div", {class: "setup-choices"}, ...picture),
     el("h2", {text: "Skills"}), el("div", {class: "setup-choices"}, skills),

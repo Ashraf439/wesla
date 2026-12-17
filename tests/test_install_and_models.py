@@ -184,7 +184,7 @@ def test_pictures_go_to_cloud_models_in_openai_form():
 
 # ---------- setup downloads ----------
 def test_suggestions_fit_the_computer():
-    assert setup_jobs.recommended(4) == ["llama3.2:1b"]
+    assert setup_jobs.recommended(4) == ["llama3.2:1b", "qwen2.5-coder:1.5b"]
     assert "qwen2.5-coder:3b" in setup_jobs.recommended(8) and "qwen3-vl:2b-instruct" not in setup_jobs.recommended(8)
     assert "qwen3-vl:2b-instruct" in setup_jobs.recommended(16)
     names = {s["name"] for s in setup_jobs.OLLAMA_SUGGESTIONS}

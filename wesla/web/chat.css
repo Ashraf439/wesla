@@ -516,3 +516,17 @@ body.closed aside#sidebar{display:none}
 .spell-undo:hover{border-color:var(--teal);color:var(--teal)}
 @keyframes chip-in{from{opacity:0;transform:translateY(6px)}}
 footer form{position:relative}
+
+/* ---------- this computer: what WESLA found, and how well each model suits it ---------- */
+.computer{border:1px solid var(--line);border-radius:var(--radius-m);background:var(--panel);padding:12px 16px;margin:0 0 6px}
+.computer-specs{display:grid;grid-template-columns:max-content minmax(0,1fr);gap:4px 16px;margin:0 0 6px}
+.computer-specs dt{color:var(--muted);font-size:13px}
+.computer-specs dd{margin:0;font-size:14px;overflow-wrap:anywhere}
+.computer .settings-note{margin:6px 0 0}
+.choice-text .choice-fit{display:block;font-size:12px;color:var(--teal);margin-top:2px}
+.fit-slow .choice-text .choice-fit{color:var(--amber)}
+.fit-too-big .choice-text .choice-fit,.fit-no-disk .choice-text .choice-fit{color:var(--rose)}
+.too-big{margin:12px 0}
+.too-big summary{cursor:pointer;color:var(--muted);font-size:14px;padding:6px 0}
+.too-big .setup-choice{opacity:.8}
+.model-table tr.removed td:not(:last-child){color:var(--faint)}

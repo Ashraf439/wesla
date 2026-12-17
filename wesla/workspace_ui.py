@@ -185,7 +185,7 @@ def serve(agent, demo, port):
         return [n for n in names if not n.startswith("wesla-col")] + providers.chosen_models()
 
     # ---------- setup and settings: models, keys, pictures, skills ----------
-    from . import providers, setup_jobs
+    from . import hardware, providers, setup_jobs
 
     def model_roles():
         llm = agent.cfg.llm
@@ -195,10 +195,12 @@ def serve(agent, demo, port):
     def setup_status():
         settings = providers.load_settings()
         ollama = setup_jobs.ollama_status(agent.cfg.llm.ollama_url)
-        ram = setup_jobs.ram_gb()
+        computer = hardware.scan()
+        advice = hardware.suggest(computer, {m["name"] for m in ollama["models"]})
         return dict(
-            home=str(Path(agent.cfg.data_dir).resolve().parent), ram_gb=ram, ollama=ollama,
-            suggestions=setup_jobs.OLLAMA_SUGGESTIONS, recommended=setup_jobs.recommended(ram),
+            home=str(Path(agent.cfg.data_dir).resolve().parent), ram_gb=computer["ram_gb"], ollama=ollama,
+            computer=dict(computer, lines=hardware.summary(computer)), advice=advice,
+            suggestions=advice["models"], recommended=advice["picks"],
             pictures=dict(models=setup_jobs.PICTURE_MODELS, **setup_jobs.picture_status()),
             skills=setup_jobs.skills_count(), skill_repos=setup_jobs.skill_repos(), roles=model_roles(),
             cloud=[dict(id=pid, name=spec["name"], keys=spec["keys"], env=spec["env"], key=providers.key_source(pid),

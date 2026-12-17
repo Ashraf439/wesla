@@ -42,48 +42,89 @@ Design choices beyond the proposal text (all configurable in `config.toml`):
 
 WESLA is open source (MIT) and runs on your own computer: the models, your chats, files and memory stay on it.
 
-### Windows: one command
+### What you need
 
-Open **cmd** or **PowerShell** and paste:
+- **Windows 10 or 11, macOS 12 or newer, or 64-bit Linux.**
+- **Ollama**, which runs the AI models. It is free: **[ollama.com/download](https://ollama.com/download)**. WESLA can't answer without it. The WESLA installer installs it for you if it is missing.
+- **Memory:** 8 GB or more works well; 4 GB works with the smallest models. A graphics card is optional. With an NVIDIA or AMD card, or a Mac with Apple Silicon, WESLA suggests bigger, stronger models.
+- **Disk:** about 3 GB for WESLA, plus the models you choose. The usual set for a laptop is about 7 GB.
+- **Internet** for installing and downloading models. After that WESLA works offline, except web research.
+- **Python 3.11 to 3.13.** On Windows the installer gets it for you. On macOS and Linux, install it first (`brew install python@3.12`, or `sudo apt install python3.12 python3.12-venv`).
+
+### Step 1: Install Ollama
+
+Download it from **https://ollama.com/download** and install it:
+- **Windows:** run `OllamaSetup.exe`.
+- **macOS:** open the download and move Ollama to Applications.
+- **Linux:** `curl -fsSL https://ollama.com/install.sh | sh`
+
+To check it, open a new terminal and run `ollama --version`. If you skip this step, the WESLA installer installs Ollama itself (with winget on Windows, or Ollama's own script on macOS and Linux).
+
+### Step 2: Install WESLA
+
+**Windows:** open **Command Prompt** (press Win+R, type `cmd`, press Enter) or PowerShell. Paste this line and press Enter:
 
 ```bat
 powershell -ExecutionPolicy Bypass -c "irm https://raw.githubusercontent.com/Ashraf439/wesla/main/install.ps1 | iex"
 ```
 
-The installer:
-- installs Python 3.12 and [Ollama](https://ollama.com) with winget, if they are missing (Ollama runs the AI models);
-- makes WESLA's own Python environment in `%LOCALAPPDATA%\WESLA` and installs WESLA from this repository (about 1.5 GB of libraries, a few minutes);
-- adds the `wesla` command.
+**macOS and Linux:** open **Terminal**, paste this line and press Enter:
 
-Then open a **new** cmd window and type:
+```sh
+curl -fsSL https://raw.githubusercontent.com/Ashraf439/wesla/main/install.sh | sh
+```
+
+The installer takes 5 to 10 minutes. It:
+1. installs Python 3.12 (Windows) and Ollama, if they are missing;
+2. makes WESLA's own Python environment and installs WESLA from this repository (about 1.5 GB of libraries): `%LOCALAPPDATA%\WESLA` on Windows, `~/.local/share/wesla` on macOS and Linux;
+3. adds the `wesla` command;
+4. checks your computer and lists the models that suit it.
+
+The installer downloads no AI models: you choose them in step 4. Run the same line again any time to update WESLA.
+
+### Step 3: Start WESLA
+
+Open a **new** Command Prompt or Terminal window (so it finds the new command) and type:
 
 ```bat
 wesla
 ```
 
-WESLA starts Ollama if it isn't running and opens in your browser at http://127.0.0.1:7860. Close the cmd window, or press Ctrl+C in it, to stop WESLA.
+WESLA starts Ollama if it isn't running and opens in your browser at http://127.0.0.1:7860. Keep the window open while you use WESLA; close it, or press Ctrl+C, to stop WESLA.
 
-### Linux and macOS
+### Step 4: Choose your models
 
-```sh
-curl -fsSL https://raw.githubusercontent.com/Ashraf439/wesla/main/install.sh | sh
-wesla
-```
+On the first start, WESLA opens its **Setup** page. It checks your **processor, memory, graphics card and its memory (VRAM), and free disk space**, then ticks the strongest models that run well on them. Each model shows its size and how well it runs on your computer:
 
-### First run: choose your models
+| Your computer | WESLA ticks |
+|---|---|
+| 4 GB memory, no graphics card | llama3.2:1b, qwen2.5-coder:1.5b |
+| 8 GB memory, no graphics card | llama3.2:1b, llama3.2:3b, qwen2.5-coder:3b |
+| 12 to 16 GB memory, no graphics card | the same, plus qwen3-vl:2b-instruct for photos |
+| 32 GB memory and 8 or more cores, no graphics card | llama3.2:1b, llama3.1:8b, qwen2.5-coder:7b, qwen3-vl:4b-instruct |
+| A Mac with Apple Silicon and 8 GB | llama3.2:1b, llama3.2:3b, qwen2.5-coder:3b, qwen3-vl:2b-instruct |
+| An NVIDIA or AMD graphics card with 8 GB | llama3.2:1b, llama3.1:8b, qwen2.5-coder:7b, qwen3-vl:4b-instruct |
+| A card with 12 GB, or a Mac with 18 GB | llama3.2:1b, gemma3:12b, qwen2.5-coder:7b, qwen3-vl:8b-instruct |
+| A card with 24 GB | llama3.2:1b, gemma3:27b, qwen2.5-coder:14b, qwen3-vl:8b-instruct |
 
-The first time, WESLA opens its **Setup** page. It checks this computer's memory, ticks the models that fit, and shows each one's size. Tick what you want and press **Download**:
+llama3.2:1b is always ticked: it is WESLA's learning model. If the disk is nearly full, WESLA ticks fewer models and says why. Models that are too big for your computer are listed separately, with the reason.
 
-| Model | Size | For |
+**You decide:** untick any model, tick others, then press **Download**. Or press **Start chatting** and download later. Later you can download any other model from [ollama.com/library](https://ollama.com/library) in **Settings › Models** by typing its name (for example `mistral:7b`). Pictures are optional:
+
+| Picture model | Size | For |
 |---|---|---|
-| llama3.2:1b | 1.3 GB | everyday answers; WESLA's learning model |
-| llama3.2:3b | 2.0 GB | careful answers (health, documents) |
-| qwen2.5-coder:3b | 1.9 GB | code |
-| qwen3-vl:2b-instruct | 1.9 GB | photos, screenshots, medicine packs |
-| Hyper-SD SDXL (optional) | 4.6 GB + 1.3 GB | pictures, about 15 s each on a CPU |
-| SDXS-512 (optional) | 2.7 GB | smaller, faster pictures |
+| Hyper-SD SDXL | 4.6 GB + 1.3 GB | detailed pictures, about 15 s each on a CPU |
+| SDXS-512 | 2.7 GB | smaller, faster pictures |
 
-The embedding, fact-checking and dictation models (about 1 GB) download once on the first start.
+On the first start WESLA also downloads, by itself, its embedding, fact-checking and speech models (about 1 GB) and its built-in skills (a few MB). To see the computer check in the terminal any time, run `wesla scan`.
+
+### If something goes wrong
+
+- **'wesla' is not recognized:** open a new window. On Windows you can also run `%LOCALAPPDATA%\WESLA\bin\wesla.cmd`.
+- **"Ollama isn't running":** start Ollama from the Start menu or Applications, or run `ollama serve`, then refresh the page.
+- **winget isn't available (Windows):** install Python 3.12 from [python.org](https://www.python.org/downloads/) and Ollama from [ollama.com/download](https://ollama.com/download), then run the installer again.
+- **The page doesn't open:** go to http://127.0.0.1:7860 yourself. If another program uses that port, run `wesla --port 8000`.
+- **A model download stopped:** in Settings › Models, press **Resume** or **Try again**; it continues from where it stopped.
 
 ### Settings › Models
 
@@ -92,7 +133,7 @@ Everything can be changed later in **Settings › Models**:
 - **Delete any model** to remove it from the computer completely. If WESLA was using it, another model on the computer takes over its job.
 - **Choose which model does what**: everyday answers, careful answers, code, and photos. The model picker under the message box can also pick a model for one chat.
 - **Cloud models with your own API key**: OpenAI, Anthropic (Claude), Google Gemini, Groq, OpenRouter, Mistral, DeepSeek, xAI (Grok) and Together AI. WESLA checks the key, then keeps it in your system's credential store (Windows Credential Manager on Windows), never in WESLA's files. Tick the models to show in the picker. If a cloud model fails, the local model answers instead. Questions you send to a cloud model leave your computer.
-- **Pictures**, and **skills**: guides WESLA follows when a question or coding request fits one. WESLA comes with 9 open-source skill collections. To add more, paste any public GitHub repository with skills (folders with a `SKILL.md`) under **Add skills from GitHub**, or just ask in chat: *install the skills from github.com/owner/repo*. WESLA keeps only their text (no programs), uses them from then on, and lists them with a Remove button. Add only repositories you trust: WESLA follows what a skill says.
+- **Pictures**, and **skills**: guides WESLA follows when a question or coding request fits one. WESLA comes with 9 open-source skill collections, downloaded by themselves on the first start. Remove any you don't want (it stays removed until you add it back). To add more, paste any public GitHub repository with skills (folders with a `SKILL.md`) under **Add skills from GitHub**, or just ask in chat: *install the skills from github.com/owner/repo*. WESLA keeps only their text (no programs), uses them from then on, and lists them with a Remove button. Add only repositories you trust: WESLA follows what a skill says.
 
 A model you install yourself with `ollama pull <name>` appears in WESLA too.
 
@@ -108,6 +149,7 @@ WESLA also fixes clear typos as you type and dictate, such as *teh* → *the* an
 |---|---|
 | `wesla` | start WESLA and open it in the browser |
 | `wesla --port 8000` / `wesla --no-browser` | another port / don't open the browser |
+| `wesla scan` | show this computer's processor, memory, graphics card and disk, and the models that suit it |
 | `wesla update` | install the newest WESLA from GitHub |
 | `wesla where` | show the folder with WESLA's settings and data |
 | `wesla ask "question"` / `wesla chat` | ask from the terminal |
@@ -117,7 +159,7 @@ WESLA keeps its data in `%USERPROFILE%\.wesla` (`~/.wesla` on Linux and macOS): 
 
 ### From source (for development)
 
-Install Git, Python 3.12 and Ollama, then:
+Install Git, Python 3.12 and [Ollama](https://ollama.com/download), then:
 
 ```sh
 git clone https://github.com/Ashraf439/wesla.git

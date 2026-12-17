@@ -86,6 +86,17 @@ def _update() -> int:
     return subprocess.call(command)
 
 
+def _scan() -> int:
+    from . import hardware
+    try:
+        import requests
+        names = {m["name"] for m in requests.get("http://127.0.0.1:11434/api/tags", timeout=3).json().get("models", [])}
+    except Exception:
+        names = set()
+    print(hardware.report(names))
+    return 0
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(prog="wesla", description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -97,7 +108,7 @@ def main(argv=None) -> int:
     p = sub.add_parser("ask"); p.add_argument("question", nargs="+")
     sub.add_parser("chat")
     p = sub.add_parser("ui"); p.add_argument("--share", action="store_true"); p.add_argument("--port", type=int, default=argparse.SUPPRESS)
-    sub.add_parser("update"); sub.add_parser("where")
+    sub.add_parser("update"); sub.add_parser("where"); sub.add_parser("scan", help="show this computer and the models that suit it")
     sub.add_parser("stats")
     p = sub.add_parser("recheck-queue"); p.add_argument("--dry-run", action="store_true")
     sub.add_parser("push-queue")
@@ -119,6 +130,8 @@ def main(argv=None) -> int:
         return 0
     if args.cmd == "update":
         return _update()
+    if args.cmd == "scan":
+        return _scan()
     if args.cmd == "ui" and _already_running(args.port):
         print(f"WESLA is already running: http://127.0.0.1:{args.port}")
         if not args.no_browser:
@@ -155,6 +168,11 @@ def main(argv=None) -> int:
 
         print(f"Starting WESLA (folder: {home}) ...")
         _start_ollama(cfg.llm.ollama_url)
+        try:                              # the built-in skills, the first time (and any the download missed)
+            from .setup_jobs import ensure_skills
+            ensure_skills()
+        except Exception as e:
+            log.warning("built-in skills: %s", e)
         if not args.no_browser:
             _open_browser(args.port)
         launch(args.config, share=getattr(args, "share", False), port=args.port, log_level=args.log_level)
