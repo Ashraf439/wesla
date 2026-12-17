@@ -13,3 +13,5 @@ settings.json
 # package build leftovers
 build/
 *.egg-info/
+
+/dist/

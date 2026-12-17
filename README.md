@@ -1,98 +1,91 @@
-# WESLA — implementation (Mini-WESLA, phase 1)
+<p align="center">
+  <img src="wesla/web/wesla.svg" width="96" height="96" alt="Wesla logo">
+</p>
+<h1 align="center">Wesla</h1>
+<p align="center"><strong>Ask by voice. Check the sources. Pick up where you left off.</strong></p>
+<p align="center">Web-Enhanced Self-Learning Agent · Adaptive memory · Selective continual learning</p>
+<p align="center">
+  <a href="#windows-exe">Windows EXE</a> ·
+  <a href="#terminal-install">Terminal install</a> ·
+  <a href="#first-launch">First launch</a> ·
+  <a href="#architecture">Architecture</a> ·
+  <a href="LICENSE">MIT license</a>
+</p>
 
-Web-Enhanced Self-Learning Agent with Adaptive Memory and Selective Continual Learning.
-This repo implements the architecture in `proposedSolution.docx` on a free stack:
-a live CPU app (laptop / HF Space), plus an offline GPU trainer (Kaggle / Colab).
+Wesla runs a chat workspace on your computer. Ask it about a document, dictate a question, or follow a story from your state to the original report.
 
+| In the workspace | Try this |
+| --- | --- |
+| **Chat** | Press **Ctrl+M** to dictate. Use the speaker under a reply to listen. |
+| **Artifacts** | Attach a PDF, ask for a comparison table and revisit the file later. |
+| **News** | Choose a city and state for regional coverage. Browse India, AI and world updates from the last 24 hours. |
+| **Memory & training** | Inspect stored information and see which examples qualify for later training. |
+
+## Install and run Wesla
+
+**Do I need Ollama?** Yes, for default local chat. Both Windows installers check for Ollama and try to install it with WinGet if it is missing. You can also [install Ollama for Windows](https://ollama.com/download/windows) first. Wesla reuses an existing installation. You still need to choose a chat model after setup.
+
+| Choose one method | Best for |
+| --- | --- |
+| [Windows EXE](#windows-exe) | Double-click installation with a Start menu shortcut |
+| [Terminal install](#terminal-install) | Windows, macOS and Linux users who prefer a command |
+| [From source](#from-source-for-development) | Developers who want to edit Wesla |
+
+Allow several GB of free disk space for libraries and models. Start with a small model on a computer with limited memory. An internet connection is required for setup, model downloads, live news and web research. Local chat can work offline once the required models are available. Optional cloud providers receive the questions you send them.
+
+<a id="windows-exe"></a>
+### Windows EXE
+
+1. On 64-bit Windows 10 or 11, download [WeslaSetup.exe](downloads/WeslaSetup.exe?raw=true) and its [SHA-256 checksum](downloads/WeslaSetup.exe.sha256). If GitHub opens a file preview, select **Download raw file**.
+2. This build is unsigned. Verify the installer against the checksum from a trusted copy of this repository before running it. If you cannot verify its origin, use the [source method](#from-source-for-development).
+3. Double-click **WeslaSetup.exe**. Read the installation summary, type **Y** and press **Enter**. Leave the setup window open while it checks Python and Ollama and downloads the libraries.
+4. When asked to start Wesla, press **Enter**. Later, open **Start → Wesla** or type `wesla` in a new Command Prompt.
+5. Follow [First launch](#first-launch) to download a model.
+
+The EXE contains the Wesla package for that build. Python, Ollama, libraries and model weights are separate downloads. If WinGet is unavailable, install [64-bit Python 3.12](https://www.python.org/downloads/windows/) and [Ollama](https://ollama.com/download/windows), then run the EXE again.
+
+<details>
+<summary>Verify a downloaded installer in PowerShell</summary>
+
+Run this in the folder containing the download and compare the hash with the published checksum.
+
+```powershell
+Get-FileHash .\WeslaSetup.exe -Algorithm SHA256
 ```
-Query → Router → [Parametric | Memory | Web] → Extract + MinHash dedup → Verification
-      → Dynamic RAG → Answer → Learning Judge → [Discard | Store (LTM) | Learn-queue]
-Learn-queue ──(HF dataset repo)──► Kaggle trainer: domain clustering → progressive column (+EWC, replay,
-      frozen parent columns) → ΔPPL validation gate → accept / rollback ──► columns.json → app
-```
 
-## Where each proposal component lives
+</details>
 
-| Proposal § | Component | File |
-|---|---|---|
-| 4.A | Query Router (fresh-cue → memory hit → entropy probe → web) | `wesla/router.py` |
-| 4.B | Web search (ddgs → Tavily, backoff), extraction, 256–512-token chunks, MinHash LSH | `wesla/search.py`, `wesla/extract.py`, `wesla/dedup.py` |
-| 4.C | Dynamic RAG prompt | `wesla/rag.py` |
-| 4.D | STM (attention-weighted eviction) + LTM 5-tuple (K,S,R,T,C) in SQLite + FAISS, decay & prune | `wesla/memory.py`, `wesla/vector_index.py` |
-| 4.E | Verification: authority, multi-source consensus, recency, NLI contradiction vs trusted memory | `wesla/verify.py` |
-| 4.F | **Learning Judge** L_s = w_r R + w_q Q + w_n N + w_u U + w_s S, τ1/τ2 tiers | `wesla/judge.py` |
-| 4.G | Adaptive PNN domain clustering (reuse if s* ≥ θ, new column only for large novel groups, cap) | `trainer/clustering.py` |
-| 4.H | PNN adapter training + EWC (Fisher on trainable parameters) + replay + ΔPPL ≤ 0.3 gate with rollback | `trainer/lora_ops.py`, `trainer/train.py`, `trainer/replay.py` |
-| 4.I | Feedback → memory utility/reliability + source reputation only (never weights); retraction from queue | `WESLA.feedback` in `wesla/agent.py` |
+<a id="terminal-install"></a>
+### Terminal install
 
-**Progressive adapters.** Each column is a nonlinear residual adapter before the language model’s output head. A new column learns lateral projections of the hidden features of frozen parent columns. Its checkpoint contains its parents. The default trainer writes native PyTorch checkpoints; the app selects a column by embedding similarity and loads its matching Transformers base on first use. Budget RAM and disk for that base alongside Ollama. Legacy LoRA training is available with `--architecture lora` in a separate work directory.
+These commands run the installation scripts from the repository's main branch. Review the [Windows script](install.ps1) or [Unix script](install.sh) before running it.
 
-**Memory backends.** SQLite is the default. To supply another long-term store, set `memory.backend` to an installed Python `module:factory`. The factory accepts the memory configuration and embedder and implements `wesla.storage.MemoryStore`. Keep memory IDs stable when migrating because feedback and queued examples reference them. Browser history, uploaded files and trainer artifacts have separate storage.
-
-Design choices beyond the proposal text (all configurable in `config.toml`):
-- **Hard gates on Learn:** even with L_s ≥ τ2, a fact is only queued if S ≥ 0.5 (not volatile),
-  Q ≥ 0.6 (multi-source), it has recurred at least once, and net feedback is not negative.
-  First sightings go to LTM and get promoted when they recur or are retrieved again.
-- **Dedup is per query batch.** Near-duplicates are merged and their URLs kept as `mirrors`
-  (counted as syndicated support); a fact re-seen in a later query reaches the LTM merge step, which
-  is what raises U.
-- **Novelty N** is measured against knowledge already learned or queued, not against all memory.
-
-## Install and run WESLA
-
-WESLA is open source (MIT) and runs on your own computer: the models, your chats, files and memory stay on it.
-
-### What you need
-
-- **Windows 10 or 11, macOS 12 or newer, or 64-bit Linux.**
-- **Ollama**, which runs the AI models. It is free: **[ollama.com/download](https://ollama.com/download)**. WESLA can't answer without it. The WESLA installer installs it for you if it is missing.
-- **Memory:** 8 GB or more works well; 4 GB works with the smallest models. A graphics card is optional. With an NVIDIA or AMD card, or a Mac with Apple Silicon, WESLA suggests bigger, stronger models.
-- **Disk:** about 3 GB for WESLA, plus the models you choose. The usual set for a laptop is about 7 GB.
-- **Internet** for installing and downloading models. After that WESLA works offline, except web research.
-- **Python 3.11 to 3.13.** On Windows the installer gets it for you. On macOS and Linux, install it first (`brew install python@3.12`, or `sudo apt install python3.12 python3.12-venv`).
-
-### Step 1: Install Ollama
-
-Download it from **https://ollama.com/download** and install it:
-- **Windows:** run `OllamaSetup.exe`.
-- **macOS:** open the download and move Ollama to Applications.
-- **Linux:** `curl -fsSL https://ollama.com/install.sh | sh`
-
-To check it, open a new terminal and run `ollama --version`. If you skip this step, the WESLA installer installs Ollama itself (with winget on Windows, or Ollama's own script on macOS and Linux).
-
-### Step 2: Install WESLA
-
-**Windows:** open **Command Prompt** (press Win+R, type `cmd`, press Enter) or PowerShell. Paste this line and press Enter:
+**Windows** · Open Command Prompt or PowerShell.
 
 ```bat
 powershell -ExecutionPolicy Bypass -c "irm https://raw.githubusercontent.com/Ashraf439/wesla/main/install.ps1 | iex"
 ```
 
-**macOS and Linux:** open **Terminal**, paste this line and press Enter:
+**macOS and Linux** · Install Python 3.11–3.13 with virtual environment support, then open Terminal.
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/Ashraf439/wesla/main/install.sh | sh
 ```
 
-The installer takes 5 to 10 minutes. It:
-1. installs Python 3.12 (Windows) and Ollama, if they are missing;
-2. makes WESLA's own Python environment and installs WESLA from this repository (about 1.5 GB of libraries): `%LOCALAPPDATA%\WESLA` on Windows, `~/.local/share/wesla` on macOS and Linux;
-3. adds the `wesla` command;
-4. checks your computer and lists the models that suit it.
+<a id="first-launch"></a>
+### First launch
 
-The installer downloads no AI models: you choose them in step 4. Run the same line again any time to update WESLA.
-
-### Step 3: Start WESLA
-
-Open a **new** Command Prompt or Terminal window (so it finds the new command) and type:
+If Wesla is already running, open [your workspace](http://127.0.0.1:7860/). Otherwise open a **new** terminal after installation and run
 
 ```bat
 wesla
 ```
 
-WESLA starts Ollama if it isn't running and opens in your browser at http://127.0.0.1:7860. Keep the window open while you use WESLA; close it, or press Ctrl+C, to stop WESLA.
+Keep the terminal open. Press **Ctrl+C** to stop the local server. To check Ollama, run `ollama --version` and `ollama list` in a second terminal. An empty list means you still need a model. In **Setup** or **Settings → Models**, choose **llama3.2:1b** for a small first download, then select **Download**. When it finishes, try asking *Explain how a solar panel works in two sentences.*
 
-### Step 4: Choose your models
+You can also download that model from a terminal with `ollama pull llama3.2:1b`.
+
+### Choose your models
 
 On the first start, WESLA opens its **Setup** page. It checks your **processor, memory, graphics card and its memory (VRAM), and free disk space**, then ticks the strongest models that run well on them. Each model shows its size and how well it runs on your computer:
 
@@ -155,7 +148,7 @@ WESLA also fixes clear typos as you type and dictate, such as *teh* → *the* an
 | `wesla ask "question"` / `wesla chat` | ask from the terminal |
 | `wesla doctor` / `wesla logs` | check the setup / show the log |
 
-WESLA keeps its data in `%USERPROFILE%\.wesla` (`~/.wesla` on Linux and macOS): `config.toml`, `settings.json` (your Settings choices) and `data/` (memory, uploads, programs, picture models). Set `WESLA_HOME` to use another folder. To uninstall, delete `%LOCALAPPDATA%\WESLA` and `%USERPROFILE%\.wesla`, and remove `%LOCALAPPDATA%\WESLA\bin` from your PATH. Ollama has its own uninstaller.
+WESLA keeps its data in `%USERPROFILE%\.wesla` (`~/.wesla` on Linux and macOS): `config.toml`, `settings.json` (your Settings choices) and `data/` (memory, uploads, programs, picture models). Set `WESLA_HOME` to use another folder. To remove the Windows app, close Wesla, remove any Wesla Start menu shortcut and delete `%LOCALAPPDATA%\WESLA` and remove `%LOCALAPPDATA%\WESLA\bin` from your PATH. Keep `%USERPROFILE%\.wesla` to preserve your data. Delete it only if you want to erase the stored files and memory. Ollama has its own uninstaller.
 
 ### From source (for development)
 
@@ -170,9 +163,66 @@ pip install -e .
 wesla
 ```
 
+On Windows, if the checkout already has a working `.venv`, run `Start-WESLA.cmd` from that checkout. You can keep using this method without installing the EXE. Stop the running copy before starting another on the same port.
+
 A source checkout keeps its data in its own `data/` folder (WESLA finds `config.toml` next to the `wesla` package). Web research needs internet access; the default search provider works without an API key. Set `TAVILY_API_KEY` for the optional second search provider.
 
 Run `python -m pytest -q` for the offline tests, `wesla demo` for the offline walkthrough, or `wesla chat` for the terminal interface.
+
+### Build the Windows installer
+
+On a 64-bit Windows build machine with Python 3.12, pip and the .NET Framework C# compiler, run from the repository root
+
+```bat
+py -3.12 packaging\windows\build.py
+dist\WeslaSetup.exe --verify
+```
+
+The build packages the current source into a wheel, embeds it with the installer and logo, and checks the embedded wheel hash. The output files are `dist\WeslaSetup.exe` and `dist\WeslaSetup.exe.sha256`. The `--verify` command reports the embedded package hash without installing anything. This differs from the full EXE checksum. For public distribution, sign the EXE, regenerate its checksum after signing and attach both files to the release.
+
+### News and data
+
+[News](http://127.0.0.1:7860/#news) checks official feeds at startup and hourly while the server runs. It drops items outside the rolling 24-hour window. **Nearby** matches place names in headlines and summaries. If nothing matches, the page labels broader coverage. Browser location is optional. Wesla saves only the city and state when you select **Apply**.
+
+The MIT license covers the project code. Publisher text, photos and model files have separate terms. Review publisher permissions before redistributing news content. Indian city data is adapted from [GeoNames](https://www.geonames.org/) via geonamescache under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/), with rounded coordinates and transliterated names.
+
+## Architecture
+
+The local app handles questions and memory. A separate GPU trainer can build and evaluate progressive adapter columns from queued examples.
+
+```
+Query → Router → [Parametric | Memory | Web] → Extract + MinHash dedup → Verification
+      → Dynamic RAG → Answer → Learning Judge → [Discard | Store (LTM) | Learn-queue]
+Learn-queue ──(HF dataset repo)──► Kaggle trainer: domain clustering → progressive column (+EWC, replay,
+      frozen parent columns) → ΔPPL validation gate → accept / rollback ──► columns.json → app
+```
+
+### Component map
+
+| Proposal § | Component | File |
+|---|---|---|
+| 4.A | Query Router (fresh-cue → memory hit → entropy probe → web) | `wesla/router.py` |
+| 4.B | Web search (ddgs → Tavily, backoff), extraction, 256–512-token chunks, MinHash LSH | `wesla/search.py`, `wesla/extract.py`, `wesla/dedup.py` |
+| 4.C | Dynamic RAG prompt | `wesla/rag.py` |
+| 4.D | STM (attention-weighted eviction) + LTM 5-tuple (K,S,R,T,C) in SQLite + FAISS, decay & prune | `wesla/memory.py`, `wesla/vector_index.py` |
+| 4.E | Verification: authority, multi-source consensus, recency, NLI contradiction vs trusted memory | `wesla/verify.py` |
+| 4.F | **Learning Judge** L_s = w_r R + w_q Q + w_n N + w_u U + w_s S, τ1/τ2 tiers | `wesla/judge.py` |
+| 4.G | Adaptive PNN domain clustering (reuse if s* ≥ θ, new column only for large novel groups, cap) | `trainer/clustering.py` |
+| 4.H | PNN adapter training + EWC (Fisher on trainable parameters) + replay + ΔPPL ≤ 0.3 gate with rollback | `trainer/lora_ops.py`, `trainer/train.py`, `trainer/replay.py` |
+| 4.I | Feedback → memory utility/reliability + source reputation only (never weights); retraction from queue | `WESLA.feedback` in `wesla/agent.py` |
+
+**Progressive adapters.** Each column is a nonlinear residual adapter before the language model’s output head. A new column learns lateral projections of the hidden features of frozen parent columns. Its checkpoint contains its parents. The default trainer writes native PyTorch checkpoints; the app selects a column by embedding similarity and loads its matching Transformers base on first use. Budget RAM and disk for that base alongside Ollama. Legacy LoRA training is available with `--architecture lora` in a separate work directory.
+
+**Memory backends.** SQLite is the default. To supply another long-term store, set `memory.backend` to an installed Python `module:factory`. The factory accepts the memory configuration and embedder and implements `wesla.storage.MemoryStore`. Keep memory IDs stable when migrating because feedback and queued examples reference them. Browser history, uploaded files and trainer artifacts have separate storage.
+
+Design choices beyond the proposal text (all configurable in `config.toml`):
+- **Hard gates on Learn:** even with L_s ≥ τ2, a fact is only queued if S ≥ 0.5 (not volatile),
+  Q ≥ 0.6 (multi-source), it has recurred at least once, and net feedback is not negative.
+  First sightings go to LTM and get promoted when they recur or are retrieved again.
+- **Dedup is per query batch.** Near-duplicates are merged and their URLs kept as `mirrors`
+  (counted as syndicated support); a fact re-seen in a later query reaches the LTM merge step, which
+  is what raises U.
+- **Novelty N** is measured against knowledge already learned or queued, not against all memory.
 
 ## Ask about a file or part of an answer
 

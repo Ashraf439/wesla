@@ -10,7 +10,7 @@
 #   4. Adds the `wesla` command (a small wesla.cmd in %LOCALAPPDATA%\WESLA\bin, put on your user PATH).
 #   5. Checks this computer (processor, memory, graphics card, disk) and shows the models that suit it.
 # No models are downloaded here: WESLA's Setup page ticks the suggested ones and you choose.
-# Your chats, memory and models go to %USERPROFILE%\.wesla. Nothing is sent anywhere.
+# The installed app uses %USERPROFILE%\.wesla by default. Ollama manages its own models.
 # Run it again any time to update WESLA. To remove WESLA: delete those two folders.
 
 $ErrorActionPreference = "Stop"
@@ -44,6 +44,7 @@ function Winget-Install($id, $what) {
     }
     Say "Installing $what with winget (Windows may ask you to allow it)..."
     winget install --id $id --exact --silent --accept-package-agreements --accept-source-agreements --disable-interactivity | Out-Host
+    if ($LASTEXITCODE -ne 0) { throw "WinGet could not install $what (exit $LASTEXITCODE)." }
     Refresh-Path
 }
 
@@ -80,20 +81,36 @@ Say "Installing uv (fast installer)..."
 & $venvPython -m pip install --quiet --disable-pip-version-check --upgrade pip uv | Out-Host
 $uv = Join-Path $Venv "Scripts\uv.exe"
 Say "Installing WESLA and its libraries (about 1.5 GB the first time, a few minutes)..."
-if (Test-Path $uv) { & $uv pip install --python $venvPython --upgrade $Source | Out-Host }
+if (Test-Path $uv) { & $uv pip install --python $venvPython --upgrade --reinstall-package wesla $Source | Out-Host }
 else { & $venvPython -m pip install --upgrade $Source | Out-Host }
 if ($LASTEXITCODE -ne 0) { throw "Installing WESLA failed (see the messages above)." }
 
+if (-not (Test-Path "$Venv\Scripts\wesla.exe")) { throw "Missing WESLA command after install." }
+
 Step "The wesla command"
 $cmd = Join-Path $Bin "wesla.cmd"
-Set-Content -Encoding ascii $cmd "@echo off`r`n`"$Venv\Scripts\wesla.exe`" %*"
+Set-Content -Encoding ascii $cmd "@echo off`r`n`"%~dp0..\venv\Scripts\wesla.exe`" %*"
 $userPath = [Environment]::GetEnvironmentVariable("Path", "User")
 if ($env:WESLA_NO_PATH -eq "1") { Say "Not changing PATH (WESLA_NO_PATH=1). Run: $cmd" }
 elseif (-not (($userPath -split ";") -contains $Bin)) {
-    [Environment]::SetEnvironmentVariable("Path", (($userPath.TrimEnd(";") + ";" + $Bin).TrimStart(";")), "User")
+    [Environment]::SetEnvironmentVariable("Path", ((([string]$userPath).TrimEnd(";") + ";" + $Bin).TrimStart(";")), "User")
     Say "Added $Bin to your PATH."
 }
 Refresh-Path
+
+if ($PSScriptRoot -and (Test-Path "$PSScriptRoot\wesla.ico") -and $env:WESLA_NO_SHORTCUT -ne "1") {
+    try {
+        Copy-Item -LiteralPath "$PSScriptRoot\wesla.ico" -Destination "$App\wesla.ico" -Force
+        $programs = [Environment]::GetFolderPath("Programs")
+        $shell = New-Object -ComObject WScript.Shell
+        $shortcut = $shell.CreateShortcut((Join-Path $programs "Wesla.lnk"))
+        $shortcut.TargetPath = "$Venv\Scripts\wesla.exe"
+        $shortcut.WorkingDirectory = $App
+        $shortcut.IconLocation = "$App\wesla.ico,0"
+        $shortcut.Save()
+        Say "Added Wesla to the Start menu."
+    } catch { Say "Shortcut unavailable. Open a new Command Prompt and type wesla." }
+}
 
 Step "This computer"
 try { & "$Venv\Scripts\wesla.exe" scan | Out-Host } catch { Say "Couldn't check this computer: $_" }
