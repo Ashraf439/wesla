@@ -22,6 +22,10 @@ class LLMConfig:
     ollama_url: str = "http://localhost:11434"
     ollama_vision_model: str = "qwen3-vl:2b-instruct"
     ollama_model: str = "llama3.2:1b"
+    # larger model for answers where accuracy matters more than speed (used only when installed)
+    quality_model: str = "llama3.2:3b"
+    quality_domains: list[str] = field(default_factory=lambda: ["healthcare"])
+    code_model: str = "qwen2.5-coder:3b"      # code and project answers (used only when installed)
     groq_model: str = "llama-3.1-8b-instant"
     openrouter_model: str = "meta-llama/llama-3.2-3b-instruct:free"
     temperature: float = 0.2

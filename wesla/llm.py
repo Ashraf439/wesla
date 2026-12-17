@@ -52,6 +52,32 @@ def _entropy_from_top_logprobs(tokens: list[dict]) -> float | None:
     return sum(ents) / len(ents) if ents else None
 
 
+_installed: tuple[float, set[str]] = (0.0, set())
+
+
+def ollama_installed(url: str) -> set[str]:
+    """Names of the models Ollama has locally (cached for a minute)."""
+    global _installed
+    import time
+    if time.monotonic() - _installed[0] < 60:
+        return _installed[1]
+    try:
+        tags = requests.get(url.rstrip("/") + "/api/tags", timeout=2).json().get("models", [])
+        names = {m.get("name", "") for m in tags} | {m.get("model", "") for m in tags}
+    except Exception:
+        names = set()
+    _installed = (time.monotonic(), names)
+    return names
+
+
+def quality_model(cfg) -> str | None:
+    """The configured larger model, if Ollama has it; otherwise None (callers keep the default model)."""
+    name = getattr(cfg, "quality_model", "")
+    if not name or "ollama" not in cfg.providers:
+        return None
+    return name if name in ollama_installed(cfg.ollama_url) else None
+
+
 class OllamaLLM:
     name = "ollama"
 
@@ -60,9 +86,15 @@ class OllamaLLM:
         self.model = model
         self.timeout = timeout
 
-    def chat(self, messages, model=None, max_tokens=512, temperature=0.2, want_logprobs=False):
-        body = {"model": model or self.model, "messages": messages, "stream": current.get() is not None,
+    def chat(self, messages, model=None, max_tokens=512, temperature=0.2, want_logprobs=False, num_ctx=None, json_mode=False,
+             stop_on_loop=False):
+        """stop_on_loop: end the answer early when the model starts repeating the same lines (small models do)."""
+        body = {"model": model or self.model, "messages": messages, "stream": current.get() is not None or stop_on_loop,
                 "options": {"temperature": temperature, "num_predict": max_tokens}}
+        if num_ctx:
+            body["options"]["num_ctx"] = num_ctx
+        if json_mode:
+            body["format"] = "json"
         has_images = any(message.get("images") for message in messages)
         timeout = max(self.timeout, 180) if has_images else self.timeout
         if has_images:
@@ -99,6 +131,9 @@ class OllamaLLM:
                         if parts[-1] and (emit := answer_sink.get()):
                             emit({"delta": parts[-1]})
                         probs.extend(chunk.get("logprobs") or [])
+                        if stop_on_loop and "\n" in parts[-1] and repeating("".join(parts[-400:])):
+                            log.warning("ollama: the answer repeats itself; stopped it")
+                            break                     # closing the stream stops Ollama generating
             data = {"message":{"content":"".join(parts)}, "logprobs":probs}
         else:
             data = r.json()
@@ -109,6 +144,19 @@ class OllamaLLM:
         r = requests.get(f"{self.url}/api/tags", timeout=10)
         r.raise_for_status()
         return [m["name"] for m in r.json().get("models", [])]
+
+
+def repeating(text: str, times: int = 6) -> bool:
+    """The text ends with the same line, or the same group of 2-3 lines, `times` times in a row."""
+    lines = [l.strip() for l in text.rstrip("\n").split("\n")]
+    for period in (1, 2, 3):
+        tail = lines[-period * times:]
+        if len(tail) < period * times or sum(len(l) for l in tail[:period]) < 12:
+            continue
+        group = tail[:period]
+        if all(tail[i:i + period] == group for i in range(0, len(tail), period)):
+            return True
+    return False
 
 
 class OpenAICompatLLM:

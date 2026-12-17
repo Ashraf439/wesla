@@ -20,12 +20,14 @@ from .boilerplate import boilerplate_reason
 from .embeddings import Embedder
 from .storage import MemoryStore
 from .log import get_logger
+from .domains import authority_rules
 from .types import Chunk, VerifiedChunk, domain_of, utcnow
 
 log = get_logger("verify")
 
 # ------------------------------------------------------------ authority
-_RULES: list[tuple[str, float]] = [
+# sector rules (wesla/domains.py) come first: they name specific trusted sites such as who.int
+_RULES: list[tuple[str, float]] = authority_rules() + [
     (r"\.gov(\.[a-z]{2})?$", 0.92), (r"\.edu$", 0.88), (r"\.ac\.[a-z]{2}$", 0.88),
     (r"(^|\.)wikipedia\.org$", 0.82), (r"(^|\.)arxiv\.org$", 0.80),
     (r"(^|\.)(reuters|apnews|bbc|nature|science)\.(com|org|co\.uk)$", 0.88),

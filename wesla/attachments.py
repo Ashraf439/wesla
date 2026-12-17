@@ -1,8 +1,46 @@
-"""Read local uploads into labelled passages for retrieval."""
+"""Read local uploads into labelled passages for retrieval.
+
+PDFs use PyMuPDF (fastest here, and scanned pages get OCR); spreadsheets keep a per-chunk column
+header so large sheets stay searchable. Word, PowerPoint and the other office and web formats go
+through Microsoft MarkItDown, which keeps headings, lists and tables as Markdown: fewer, clearer
+tokens for the model than flattened text.
+"""
 import io
 import re
 import zipfile
 from pathlib import Path
+
+# formats MarkItDown reads that WESLA had no reader for before
+MARKITDOWN_ONLY = {".xls", ".htm", ".html", ".epub", ".msg", ".ipynb", ".zip", ".rss", ".atom"}
+_SLIDE = re.compile(r"<!--\s*Slide number:\s*(\d+)\s*-->", re.I)
+_HEADING = re.compile(r"^#{1,3} +(.+)$", re.M)
+
+
+def markdown_of(name, data):
+    """MarkItDown's Markdown for one file; local conversion only (no web, no LLM, no plugins)."""
+    from markitdown import MarkItDown, StreamInfo
+    result = MarkItDown(enable_plugins=False).convert_stream(
+        io.BytesIO(data), stream_info=StreamInfo(extension=Path(name).suffix.lower(), filename=Path(name).name))
+    return (result.markdown or "").strip()
+
+
+def markdown_sections(text, ext):
+    """Split converted Markdown at slides (PowerPoint) or headings, so each passage keeps its label."""
+    if ext == ".pptx" and _SLIDE.search(text):
+        parts = _SLIDE.split(text)[1:]
+        for number, body in zip(parts[::2], parts[1::2]):
+            if body.strip():
+                yield f"slide {number}", body.strip()
+        return
+    marks = list(_HEADING.finditer(text))
+    if not marks:
+        yield "text", text
+        return
+    if marks[0].start() > 0 and text[:marks[0].start()].strip():
+        yield "start", text[:marks[0].start()].strip()
+    for i, m in enumerate(marks):
+        end = marks[i + 1].start() if i + 1 < len(marks) else len(text)
+        yield m[1].strip()[:80], text[m.start():end].strip()
 
 def passages(name, data):
     ext = Path(name).suffix.lower()
@@ -12,6 +50,20 @@ def passages(name, data):
             if sum(x.file_size for x in archive.infolist()) > 80_000_000:
                 raise ValueError("This Office document is too large to expand.")
         file.seek(0)
+    if ext in {".docx", ".pptx"} | MARKITDOWN_ONLY:
+        try:
+            text = markdown_of(name, data)
+        except ImportError:
+            text = None
+        except Exception as exc:
+            if ext in MARKITDOWN_ONLY:
+                raise ValueError(f"Could not read this {ext} file: {exc}") from exc
+            text = None                      # fall back to the built-in Word/PowerPoint readers below
+        if text:
+            yield from markdown_sections(text, ext)
+            return
+        if ext in MARKITDOWN_ONLY:
+            raise ValueError("No readable text found in this file.")
     if ext == ".pdf":
         import pymupdf
         with pymupdf.open(stream=data, filetype="pdf") as doc:
@@ -63,7 +115,7 @@ def passages(name, data):
         encoding = "utf-16" if data.startswith((b"\xff\xfe",b"\xfe\xff")) else "utf-8-sig"
         yield "text", data.decode(encoding)
     else:
-        raise ValueError("Unsupported format. Use PDF, DOCX, XLSX, PPTX or a text file.")
+        raise ValueError("Unsupported format. Use PDF, Word, Excel, PowerPoint, HTML, EPUB, Outlook (.msg), ZIP or a text file.")
 
 def extract(name, data, *, pages=None):
     chunks = []

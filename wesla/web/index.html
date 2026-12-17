@@ -1,12 +1,12 @@
-<!doctype html><html lang="en" data-theme="dark"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="icon" href="/assets/wesla.svg"><title>Wesla · Chat</title><link rel="stylesheet" href="/assets/chat.css?v=sidebar-footer"><script src="/assets/chat.js" defer></script></head>
-<body><aside id="sidebar"><div class="brand"><img src="/assets/wesla.svg" alt=""> WESLA</div><button id="new">＋ &nbsp; New chat</button><h2>Recent chats</h2><nav id="recent"></nav><div class="sidebar-footer"><a class="settings-link" href="#artifacts">Artifacts</a><a class="settings-link" href="#memory">Memory &amp; training</a><a class="settings-link" href="#settings">Settings</a></div></aside><main><header><button id="toggle" aria-label="Toggle sidebar">☰</button><strong id="title">New chat</strong><span class="spacer"></span><a class="header-artifacts" href="#artifacts">Artifacts</a><button id="download" aria-label="Download chat" title="Download chat"></button></header><section id="scroll"><div id="welcome"><img class="hero-mark" src="/assets/wesla.svg" alt=""><h1>What’s on your mind?</h1><div class="suggest"><button>Explain a concept <span>↗</span></button><button>Compare two ideas <span>↗</span></button><button>Research a topic <span>↗</span></button></div></div><div id="thread">
+<!doctype html><html lang="en" data-theme="dark"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="icon" href="/assets/wesla.svg"><title>Wesla · Chat</title><link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,500..700&display=swap"><link rel="stylesheet" href="/assets/chat.css?v=tide-12"><script src="/assets/runner.js?v=tide-12" defer></script><script src="/assets/chat.js?v=tide-12" defer></script></head>
+<body><aside id="sidebar"><div class="brand"><img src="/assets/wesla.svg" alt=""> Wesla</div><button id="new" title="New chat (Ctrl+Shift+O)"><span class="new-plus" aria-hidden="true">+</span> New chat <kbd>Ctrl Shift O</kbd></button><label class="search"><span class="visually-hidden">Search chats</span><input id="chat-search" type="search" placeholder="Search chats" autocomplete="off"><kbd>Ctrl K</kbd></label><h2>Recent chats</h2><nav id="recent"></nav><div class="sidebar-footer"><a class="settings-link" href="#artifacts">Artifacts</a><a class="settings-link" href="#memory">Memory &amp; training</a><a class="settings-link" href="#settings">Settings</a><button type="button" id="shortcuts" class="settings-link">Keyboard shortcuts <kbd>Ctrl /</kbd></button></div></aside><main><header><button id="toggle" aria-label="Toggle sidebar">☰</button><strong id="title">New chat</strong><span class="spacer"></span><a class="header-artifacts" href="#artifacts">Artifacts</a><button id="download" aria-label="Download chat" title="Download chat"></button></header><section id="scroll"><div id="welcome"><img class="hero-mark" src="/assets/wesla.svg" alt=""><h1>Ask Wesla anything.</h1></div><div id="thread">
   <div id="messages"></div>
   <div id="activity" hidden>
     <span class="activity-dot" aria-hidden="true"></span>
     <span id="activity-stage" role="status"></span>
     <span id="activity-time" aria-hidden="true"></span>
   </div>
-</div></section><footer><form id="composer"><div id="files"></div><div id="quote-draft"></div><input hidden multiple type="file" id="fileInput"><textarea id="question" rows="2" aria-label="Message Wesla" placeholder="Message Wesla…"></textarea><div class="bar"><button type="button" id="attach" title="Attach files" aria-label="Attach files">＋</button><span class="spacer"></span><div id="picker"><button type="button" id="model" aria-controls="models" aria-expanded="false"></button><div id="models" hidden role="group" aria-label="Available models"></div></div><button type="button" id="microphone" aria-label="Dictate message"></button><button id="send" aria-label="Send message">↑</button></div></form><div id="status" role="status"></div></footer><section id="settings" hidden aria-labelledby="settings-heading">
+</div></section><footer><form id="composer"><div id="files"></div><div id="quote-draft"></div><input hidden multiple type="file" id="fileInput"><textarea id="question" rows="2" aria-label="Message Wesla" placeholder="Message Wesla…"></textarea><div class="bar"><button type="button" id="attach" title="Attach files" aria-label="Attach files">＋</button><span class="spacer"></span><div id="picker"><button type="button" id="model" aria-controls="models" aria-expanded="false"></button><div id="models" hidden role="group" aria-label="Available models"></div></div><button type="button" id="microphone" aria-label="Dictate message"></button><button id="send" aria-label="Send message">↑</button></div></form><div id="status" role="status"></div><p class="composer-hint"><span><kbd>Enter</kbd> send</span><span><kbd>Shift Enter</kbd> new line</span><span>Drop or paste files to attach</span><span><kbd>Ctrl /</kbd> all shortcuts</span></p></footer><section id="settings" hidden aria-labelledby="settings-heading">
 <a href="#chat">← Back to chat</a><h1 id="settings-heading" tabindex="-1">Settings</h1>
 <label for="appearance">Appearance</label>
 <select id="appearance"><option value="dark">Dark</option><option value="light">Light</option></select>
@@ -23,6 +23,9 @@
   <p>Context preview for this chat. WESLA may select different turns for each question. File answers use excerpts from the attached files.</p>
   <button id="clear-context" class="action">Clear short-term memory</button>
   <div id="short-memory"></div>
+  <h2>Answer memory</h2>
+  <p>Answers Wesla has already given. A repeated question is answered from here at once. An answer becomes permanent when you ask it again or mark it helpful, and a disliked answer is forgotten.</p>
+  <div id="answer-memory"></div>
   <h2>Long-term memory</h2>
   <p id="memory-counts" role="status"></p>
   <div id="long-memory"></div>
@@ -63,4 +66,19 @@
   <div id="file-preview-controls" class="preview-controls"></div>
   <div id="file-preview-body" class="preview-body" aria-live="polite"></div>
 </aside>
+<aside id="runner" hidden aria-labelledby="runner-title">
+  <div id="runner-resize" aria-hidden="true"></div>
+  <div class="preview-header">
+    <div class="preview-heading">
+      <strong id="runner-title"></strong>
+      <span id="runner-info"></span>
+    </div>
+    <button id="runner-again" type="button" class="action">Run again</button>
+    <button id="runner-zip" type="button" class="action">.zip</button>
+    <button id="runner-close" type="button" aria-label="Close output" title="Close (Esc)">×</button>
+  </div>
+  <div id="runner-tabs" class="runner-tabs" role="tablist" aria-label="Output views"></div>
+  <div id="runner-body" class="runner-body" aria-live="polite"></div>
+</aside>
+<div id="drop-overlay" hidden><div>Drop files to attach them to this chat</div></div>
 <dialog id="dialog"><div class="dialog-head"><h2 id="dialogTitle"></h2><button id="close" aria-label="Close dialog">×</button></div><div id="dialogBody"></div></dialog></body></html>

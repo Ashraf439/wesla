@@ -17,17 +17,20 @@ import numpy as np
 
 from .activity import answer_output, checkpoint
 from .adapters import AdapterRegistry
+from .answers import AnswerMemory
+from .domains import detect, is_personal, persona_for, search_query
 from .config import Config
 from .dedup import Deduplicator
 from .embeddings import Embedder, make_embedder
 from .extract import results_to_chunks, select_chunks
 from .judge import Candidate, LearningJudge
-from .llm import LLMChain, make_llm
+from .llm import quality_model, LLMChain, make_llm
 from .log import get_logger, stage
 from .storage import open_memory
 from .memory import ShortTermMemory
 from .rag import build_messages
 from .rewrite import rewrite_followup
+from .safety import SafetyResult, check as safety_check
 from .router import QueryRouter, conversational_reply
 from .search import SearchChain, make_search
 from .train_queue import TrainQueue
@@ -38,12 +41,15 @@ from .verify import NLIModel, SourceReputation, Verifier, make_nli
 log = get_logger("agent")
 # "[1]", "[2] (memory #296, R=0.68)", "[1] (howtogeek.com, verified 0.80)"
 _CITATION = re.compile(r"\s*\[\d+\](?:\s*\([^)]*\))?")
+# "remember that I am allergic to penicillin" -> a permanent, user-stated memory item
+_REMEMBER = re.compile(r"^\s*(?:please\s+)?(?:remember|note down|keep in mind)\s+(?:that\s+)?(.{3,500}?)[.!]?\s*$", re.I)
 
 
 @dataclass
 class _AnswerRecord:
     memory_ids: list[int] = field(default_factory=list)
     domains: list[str] = field(default_factory=list)
+    answer_cache_id: int | None = None
 
 
 class WESLA:
@@ -76,6 +82,8 @@ class WESLA:
         self.router = QueryRouter(cfg.router, cfg.memory, self.ltm, self.llm)
         self.queue = TrainQueue(cfg.queue.path, cfg.queue.hf_repo)
         self.adapters = AdapterRegistry(str(data / "columns.json"), self.embedder, cfg.llm.ollama_model)
+        self.answers = AnswerMemory(str(data / "answers.sqlite"), self.embedder)
+        self._domain = cfg.domain          # domain of the question being answered (set per ask)
         self.metrics: Counter = Counter()
         self.llm.pnn_models = self.adapters.pnn_models
         self._answers: dict[str, _AnswerRecord] = {}
@@ -164,7 +172,7 @@ class WESLA:
             self.ltm.log("discard", {"url": vc.chunk.url, "score": d.score, "c": d.components})
             return d
         item = MemoryItem(knowledge=vc.chunk.text, sources=[vc.chunk.url], reliability=vc.authority,
-                          timestamp=vc.chunk.published or utcnow(), domain=self.cfg.domain,
+                          timestamp=vc.chunk.published or utcnow(), domain=self._domain,
                           quality=d.components["Q"], stability=d.components["S"],
                           learning_score=d.score, status="ltm")
         self.ltm.add(item, vec)
@@ -225,8 +233,50 @@ class WESLA:
                  ans.debug.get("decision_counts"), len(ans.sources))
         return ans
 
+    def _fixed_reply(self, query: str, conversation, text: str, reason: str, generator: str,
+                     route: Route = Route.PARAMETRIC, sources: list[str] | None = None,
+                     rec: "_AnswerRecord | None" = None, **extra) -> Answer:
+        """A reply that needs no search or generation: safety, remembered facts, answer memory."""
+        stm = conversation if conversation is not None else self.stm
+        stm.add("user", query)
+        stm.add("assistant", text)
+        key = uuid.uuid4().hex[:10]
+        self._answers[key] = rec or _AnswerRecord()
+        self.metrics[f"route_{route.value}"] += 1
+        return Answer(text=text, route=route, contexts=[], sources=sources or [], decisions=[],
+                      debug={"answer_id": key, "generator": generator, "route_reason": reason, **extra})
+
+    @staticmethod
+    def _finish(text: str, dom, safety: SafetyResult) -> str:
+        """Safety banner above, precautions and the domain's professional-advice line below."""
+        if safety.banner and dom.name == "healthcare" and safety.banner not in text:
+            text = f"{safety.banner}\n\n{text}"
+        if safety.caution and safety.caution not in text:
+            text = f"{text}\n\n{safety.caution}"
+        if dom.disclaimer and dom.disclaimer not in text:
+            text = f"{text}\n\n{dom.disclaimer}"
+        return text
+
     def _ask(self, query: str, model_override=None, conversation=None, research_query: str | None = None) -> Answer:
         self.metrics["queries"] += 1
+        safety = safety_check(research_query or query)
+        if safety.action != "allow":
+            self.metrics[f"safety_{safety.action}"] += 1
+            log.info("safety: %s (%s)", safety.action, safety.category)
+            return self._fixed_reply(query, conversation, safety.message, f"safety rule: {safety.category}",
+                                     "Safety rules", safety=safety.category)
+        if not research_query and (fact := _REMEMBER.match(query)):
+            fact_text = fact[1].strip()
+            item = MemoryItem(knowledge=fact_text, sources=["user-stated"], reliability=0.9, timestamp=utcnow(),
+                              domain=detect(fact_text).name, quality=0.6, stability=0.7, feedback=0.3,
+                              access_count=1, status="ltm")
+            self.ltm.add(item)
+            self.metrics["user_facts"] += 1
+            return self._fixed_reply(query, conversation,
+                                     f"Got it. I've saved this to my permanent memory: \"{fact_text}\". "
+                                     "You can remove it any time from the Memory panel.",
+                                     "user asked to remember", "Permanent memory", route=Route.MEMORY,
+                                     rec=_AnswerRecord(memory_ids=[item.id]))
         if not research_query and (text := conversational_reply(query)):
             stm = conversation if conversation is not None else self.stm
             stm.add("user", query)
@@ -251,12 +301,34 @@ class WESLA:
                                 "president of the United States", normalized, flags=re.I)
             explicit_office = re.search(r"\bwho is (?:the )?(?:current )?(?:prime minister|president) of (?!that |this )", normalized, re.I)
             query = normalized if research_query or explicit_office else rewrite_followup(self.llm, normalized, previous)
+        dom = detect(query)
+        if dom.name == "general" and previous and len(original.split()) <= 8:
+            dom = detect(previous[-1])        # a short follow-up keeps the conversation's domain
+        self._domain = dom.name
+        if (not model_override and dom.name in self.cfg.llm.quality_domains and model == self.cfg.llm.ollama_model
+                and any(p.name == "ollama" for p in self.llm.providers) and (better := quality_model(self.cfg.llm))):
+            model, model_reason = better, f"{better} for {dom.name} answers (accuracy over speed)"
+            log.info("model: %s", model_reason)
+        personal = is_personal(dom, original)
+        log.info("domain: %s%s", dom.name, " (personal)" if personal else "")
+        if not research_query and (hit := self.answers.lookup(query, dom.answer_ttl_days)):
+            entry, sim = hit
+            self.answers.touch(entry.id)           # asked again: the answer is now permanent
+            self.metrics["answer_memory_hits"] += 1
+            when = entry.created_at.strftime("%d %b %Y %H:%M UTC")
+            log.info("answer memory hit #%d (similarity %.2f)", entry.id, sim)
+            return self._fixed_reply(original, conversation, entry.answer,
+                                     f"answered before on {when}; reused from answer memory (similarity {sim:.2f})",
+                                     "Answer memory", route=Route.MEMORY, sources=entry.sources,
+                                     rec=_AnswerRecord(answer_cache_id=entry.id), domain=dom.name,
+                                     answer_memory={"id": entry.id, "permanent": True, "asked_before": entry.hits + 1})
         history = stm.render(query)
         with stage(log, "route"):
-            rd = self.router.route(query, column_model=model, history=history, require_sources=bool(research_query))
+            rd = self.router.route(query, column_model=model, history=history,
+                                   require_sources=bool(research_query) or dom.needs_sources)
         log.info("route=%s (%s); memory hits=%d", rd.route.value, rd.reason, len(rd.memory_hits))
         self.metrics[f"route_{rd.route.value}"] += 1
-        debug: dict = {"route_reason": rd.reason, "model": model_reason}
+        debug: dict = {"route_reason": rd.reason, "model": model_reason, "domain": dom.name}
         if query != original:
             debug["rewritten_query"] = query
         rec = _AnswerRecord()
@@ -283,7 +355,10 @@ class WESLA:
             else:
                 self.metrics["web_searches"] += 1
                 with stage(log, "web search", providers=[p.name for p in self.search.providers]):
-                    results = self.search.search(query, self.cfg.search.max_results)
+                    web_query = search_query(dom, query)
+                    if web_query != query:
+                        debug["search_query"] = web_query
+                    results = self.search.search(web_query, self.cfg.search.max_results)
                 if re.search(r"\bwho is (?:the )?(?:current )?prime minister of india[?.! ]*$", query, re.I):
                     profile = "https://www.pmindia.gov.in/en/pms-profile/"
                     results = [SearchResult("Prime Minister’s Office", profile, "")] + [r for r in results if r.url != profile]
@@ -349,7 +424,7 @@ class WESLA:
                     {"url": vc.chunk.url, "auth": round(vc.authority, 2), "cons": round(vc.consensus, 2),
                      "rec": round(vc.recency, 2), "contra": round(vc.contradiction, 2),
                      "support": vc.supporting_domains, "blocked": vc.blocked} for vc in verified]
-            msgs = build_messages(query, ctx, history)
+            msgs = build_messages(query, ctx, history, persona=persona_for(dom, query))
             token_limit = self.cfg.llm.max_tokens
             if re.fullmatch(r".*?who is (?:the )?(?:current )?(?:prime ?minister|president) of [\w -]+[?.!]?", query, re.I):
                 msgs[0] = {**msgs[0], "content":msgs[0]["content"] + " Give the name in one sentence with a source citation. Say if the evidence is insufficient."}
@@ -389,6 +464,12 @@ class WESLA:
                     debug["no_sources"] = True
                 debug["generator"] = f"{gen.provider}:{gen.model}"
 
+        text = self._finish(text, dom, safety)
+        sources = list(dict.fromkeys(sources))
+        if sources and not debug.get("no_sources") and rd.route != Route.PARAMETRIC:
+            rec.answer_cache_id = self.answers.add(query, text, sources, rd.route.value, dom.name,
+                                                   volatile=self.router.is_time_sensitive(query) or dom.name == "finance")
+            debug["answer_memory"] = {"id": rec.answer_cache_id, "permanent": False}
         if pending_learn is not None:
             self._learn_in_background(*pending_learn)
             checkpoint("Background learning dispatched")
@@ -411,6 +492,9 @@ class WESLA:
             raise KeyError(f"unknown answer id {answer_id}")
         rating = 1 if rating > 0 else -1
         changed = []
+        if rec.answer_cache_id is not None:
+            # helpful -> keep this answer permanently; wrong -> forget it so the next ask searches again
+            self.answers.feedback(rec.answer_cache_id, rating)
         for mid in rec.memory_ids:
             item = self.ltm.get(mid)
             if not item:
@@ -428,7 +512,7 @@ class WESLA:
             self.reputation.adjust(dom, 0.02 * rating)
         if correction.strip():
             item = MemoryItem(knowledge=correction.strip(), sources=["user-correction"], reliability=0.65,
-                              timestamp=utcnow(), domain=self.cfg.domain, quality=0.5, stability=0.6,
+                              timestamp=utcnow(), domain=detect(correction).name, quality=0.5, stability=0.6,
                               feedback=0.3, access_count=1)
             self.ltm.add(item)
             changed.append(item.id)
@@ -516,6 +600,7 @@ class WESLA:
             m["pct_store"] = round(100 * m.get("store", 0) / cands, 1)
             m["pct_discard"] = round(100 * m.get("discard", 0) / cands, 1)
         m["memory"] = self.ltm.stats()
+        m["answer_memory"] = self.answers.stats()
         m["queue_pending"] = len(self.queue.pending())
         return m
 

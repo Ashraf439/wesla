@@ -37,7 +37,6 @@ icon($("download"), "Download chat", "download");
 let chats;
 try { chats = JSON.parse(localStorage.getItem("wesla.chats")) || []; } catch { chats = []; }
 let current = chats[0] || fresh(), busy = false;
-const Recognition = window.SpeechRecognition || window.webkitSpeechRecognition;
 const canSpeak = Boolean(window.speechSynthesis && window.SpeechSynthesisUtterance);
 const mic = $("microphone"), draft = $("question"), spokenReplies = $("spoken-replies");
 let listening = null, speaking = null, playbackControl = null;
@@ -80,54 +79,127 @@ function readReply(message, control) {
   window.speechSynthesis.speak(utterance);
 }
 
+// Dictation: record the microphone in the page, then Whisper turns it into text on this computer
+// (/api/transcribe). It does not depend on the browser's online speech service, so it works in any
+// browser and offline.
+let transcribing = false;
+const MAX_RECORDING_S = 120;
+
 function endDictation(abort = true) {
   if (!listening) return;
   const session = listening;
-  listening = null;
-  if (abort) session.abort();
-  draft.readOnly = false;
-  icon(mic, "Dictate message", "microphone");
-  mic.setAttribute("aria-pressed", "false");
-  notice("");
+  if (abort) session.discard = true;
+  if (session.recorder.state !== "inactive") session.recorder.stop();
+  else finishRecording(session);
 }
 
-mic.onclick = () => {
-  if (listening) { listening.stop(); return; }
-  if (busy) return;
-  if (!Recognition || !window.isSecureContext) {
-    notice("Dictation requires a compatible browser on localhost or HTTPS.");
+function micIdle() {
+  draft.readOnly = false;
+  mic.classList.remove("recording", "transcribing");
+  icon(mic, "Dictate message", "microphone");
+  mic.setAttribute("aria-pressed", "false");
+  mic.disabled = busy;
+}
+
+async function finishRecording(session) {
+  if (listening !== session) return;
+  listening = null;
+  clearInterval(session.timer);
+  session.stream.getTracks().forEach(track => track.stop());
+  session.audio?.close();
+  if (session.discard) { micIdle(); notice(""); return; }
+  const blob = new Blob(session.chunks, {type: session.recorder.mimeType || "audio/webm"});
+  if (performance.now() - session.start < 600 || blob.size < 2000) {
+    micIdle(); notice("That was too short. Press the mic, speak, then press it again."); return;
+  }
+  transcribing = true;
+  mic.classList.remove("recording"); mic.classList.add("transcribing");
+  mic.disabled = true;
+  notice("Turning your speech into text…");
+  try {
+    const form = new FormData();
+    form.append("file", blob, "dictation." + (blob.type.includes("mp4") ? "m4a" : blob.type.includes("ogg") ? "ogg" : "webm"));
+    const r = await fetch("/api/transcribe", {method: "POST", body: form});
+    const data = await r.json().catch(() => ({}));
+    if (!r.ok) throw Error(typeof data.detail === "string" ? data.detail : "Dictation failed (" + r.status + ").");
+    const text = (data.text || "").trim();
+    if (!text) { notice("That clip was too short or silent. Press the mic, speak, then press it again."); return; }
+    const prefix = session.prefix;
+    draft.value = prefix + (prefix && !/\s$/.test(prefix) ? " " : "") + text;
+    notice("");
+    growComposer();
+  } catch (error) {
+    notice(error.message);
+  } finally {
+    transcribing = false;
+    micIdle();
+    draft.focus();
+    draft.setSelectionRange(draft.value.length, draft.value.length);
+  }
+}
+
+async function startDictation() {
+  if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === "undefined") {
+    notice("This browser can't record audio. Use a current Chrome, Edge or Firefox.");
     return;
   }
   stopSpeaking();
-  const session = new Recognition();
-  const prefix = draft.value;
-  session.lang = navigator.language;
-  session.interimResults = true;
-  session.onresult = event => {
-    if (listening !== session) return;
-    const transcript = Array.from(event.results, result => result[0].transcript.trim()).filter(Boolean).join(" ");
-    draft.value = prefix + (prefix && transcript && !/\s$/.test(prefix) ? " " : "") + transcript;
-  };
-  session.onend = () => {
-    if (listening !== session) return;
-    endDictation(false);
-    draft.focus();
-  };
-  session.onerror = event => {
-    if (listening !== session) return;
-    endDictation(false);
-    const errors = {"not-allowed":"Allow microphone access to dictate.", "audio-capture":"Check that your microphone is connected.", "no-speech":"No speech detected. Try again.", network:"The speech recognition service is unavailable. Check your connection or type your message."};
-    notice(errors[event.error] || "Dictation stopped. Try again or type your message.");
-  };
+  let stream;
   try {
-    session.start();
-    listening = session;
-    draft.readOnly = true;
-    icon(mic, "Finish dictation", "stop");
-    mic.setAttribute("aria-pressed", "true");
-    notice("Listening…");
-  } catch { notice("Could not start dictation. Check your microphone and try again."); }
+    stream = await navigator.mediaDevices.getUserMedia({audio: {echoCancellation: true, noiseSuppression: true, autoGainControl: true}});
+  } catch (error) {
+    const messages = {
+      NotAllowedError: "Microphone access is blocked. Click the lock or camera icon in the address bar, allow the microphone for this site, then try again.",
+      NotFoundError: "No microphone was found. Connect one, or check Windows Settings > System > Sound > Input.",
+      NotReadableError: "Another app is using the microphone. Close it and try again.",
+    };
+    notice(messages[error.name] || "Could not start the microphone: " + error.message);
+    return;
+  }
+  const type = ["audio/webm;codecs=opus", "audio/webm", "audio/ogg;codecs=opus", "audio/mp4"].find(t => MediaRecorder.isTypeSupported(t));
+  const recorder = new MediaRecorder(stream, type ? {mimeType: type} : undefined);
+  const session = {recorder, stream, chunks: [], start: performance.now(), prefix: draft.value, loudest: 0};
+  // Watch the input level, so a blocked or muted microphone is reported while recording, not after.
+  try {
+    const audio = new AudioContext();
+    const analyser = audio.createAnalyser();
+    audio.createMediaStreamSource(stream).connect(analyser);
+    const samples = new Float32Array(analyser.fftSize);
+    session.audio = audio;
+    session.level = () => { analyser.getFloatTimeDomainData(samples); for (const v of samples) session.loudest = Math.max(session.loudest, Math.abs(v)); };
+  } catch { session.level = () => { session.loudest = 1; }; }
+  recorder.ondataavailable = event => { if (event.data.size) session.chunks.push(event.data); };
+  recorder.onstop = () => finishRecording(session);
+  recorder.start(250);
+  listening = session;
+  draft.readOnly = true;
+  mic.classList.add("recording");
+  icon(mic, "Finish dictation", "stop");
+  mic.setAttribute("aria-pressed", "true");
+  const tick = () => {
+    const seconds = Math.floor((performance.now() - session.start) / 1000);
+    session.level();
+    if (seconds >= 2 && session.loudest < 0.001)
+      notice("No sound is reaching WESLA: this microphone is blocked or muted. The Claude app's browser pane blocks microphones, so open http://127.0.0.1:7860 in Chrome or Edge to dictate.");
+    else
+      notice("Listening… " + seconds + " s. Press the mic or Enter when you finish, Esc to cancel.");
+    if (seconds >= MAX_RECORDING_S) endDictation(false);
+  };
+  tick();
+  session.timer = setInterval(tick, 500);
+}
+
+mic.onclick = () => {
+  if (transcribing) return;
+  if (listening) { endDictation(false); return; }
+  if (busy) return;
+  startDictation();
 };
+document.addEventListener("keydown", event => {
+  if (!listening) return;
+  if (event.key === "Enter") { event.preventDefault(); event.stopImmediatePropagation(); endDictation(false); }
+  if (event.key === "Escape") { event.preventDefault(); event.stopImmediatePropagation(); endDictation(true); }
+}, true);
 
 function stopVoice() { endDictation(); stopSpeaking(); }
 window.addEventListener("pagehide", stopVoice);
@@ -152,6 +224,18 @@ function modal(title) {
   return $("dialogBody");
 }
 $("close").onclick = () => $("dialog").close();
+// Pop-up windows close when you tap or click anywhere outside them (and with Esc).
+// The press must start outside too, so selecting text inside and releasing outside keeps it open.
+let pressedOutside = false;
+const outsideDialog = e => {
+  const r = $("dialog").getBoundingClientRect();
+  return e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom;
+};
+$("dialog").addEventListener("pointerdown", e => { pressedOutside = e.target === $("dialog") && outsideDialog(e); });
+$("dialog").addEventListener("click", e => {
+  if (pressedOutside && e.target === $("dialog") && outsideDialog(e)) $("dialog").close();
+  pressedOutside = false;
+});
 function downloadMenu(title, payload, name) {
   const box = modal(title);
   for (const [ext,label] of [["pdf","PDF document"],["docx","Word document (.docx)"],["xlsx","Excel workbook (.xlsx)"],["json","JSON data"]]) {
@@ -208,6 +292,7 @@ function fileCard(file) {
 let previewState;
 function openPreview(file, trigger) {
   closeSideChat();
+  closeRunner();
   previewState = {file, trigger, part:0, sheet:0, zoom:100};
   $("file-preview-title").textContent = file.name;
   $("file-preview-info").textContent = file.size ? Math.ceil(file.size / 1024) + " KB" : "";
@@ -336,6 +421,7 @@ function question(m) {
   if (m.attachments?.length) {
     const attachments = make("div", null, "query-files");
     attachments.append(...m.attachments.map(fileCard));
+    if (m.carried) attachments.append(make("small", "Using the file from your earlier message", "carried-note"));
     group.append(attachments);
   }
   const actions = make("div",null,"actions");
@@ -352,13 +438,36 @@ function question(m) {
   group.append(actions);
   return group;
 }
+// Where an answer came from, in the colours of the logo: teal = checked sources, amber = remembered.
+function routeBadge(m) {
+  const d = m.details || {};
+  const web = (m.sources || []).filter(url => /^https?:\/\//i.test(url)).length;
+  let label, kind;
+  if (d.safety) { label = "Safety rule"; kind = "safety"; }
+  else if (d.generator === "Answer memory") { label = "Remembered answer"; kind = "memory"; }
+  else if (d.generator === "Permanent memory") { label = "Saved to memory"; kind = "memory"; }
+  else if (m.route === "memory") { label = "From memory"; kind = "memory"; }
+  else if (m.route === "code") { label = d.skills?.length ? "Coding model + " + d.skills.length + (d.skills.length === 1 ? " skill" : " skills") : "Coding model"; kind = "files"; }
+  else if (m.route === "create") { label = m.creations?.length ? (m.creations[0].kind === "image" ? "Made a picture" : "Made a file") : "Not made"; kind = m.creations?.length ? "files" : "safety"; }
+  else if (m.route === "link") { label = m.sources?.length ? "Read the link" : "Link not opened"; kind = m.sources?.length ? "web" : "model"; }
+  else if (m.route === "files" || m.route === "quote") { label = d.medicine ? "Read from your photo" : "From your file"; kind = "files"; }
+  else if (m.route === "web" && web) { label = "Checked " + web + (web === 1 ? " source" : " sources"); kind = "web"; }
+  else if (d.generator === "built-in") return null;
+  else { label = "Model knowledge"; kind = "model"; }
+  const badge = make("span", label, "route-badge " + kind);
+  badge.title = d.skills?.length ? "Skills used: " + d.skills.join(", ") : (d.route_reason || label);
+  return badge;
+}
+
 function answer(m, index) {
   const article = make("article",null,"answer"), by = make("div",null,"by");
   article.dataset.index = index;
   const logo = make("img"); logo.src="/assets/wesla.svg"; logo.alt="";
   by.append(logo,document.createTextNode("Wesla"));
-  if(m.recalled) by.append(make("span","· From this chat","elapsed"));
-  else if(Number.isFinite(m.seconds)) by.append(make("span","· "+m.seconds.toFixed(1)+" s","elapsed"));
+  const badge = routeBadge(m);
+  if (badge) by.append(badge);
+  if(m.recalled) by.append(make("span","from this chat","elapsed"));
+  else if(Number.isFinite(m.seconds)) by.append(make("span",m.seconds.toFixed(1)+" s","elapsed"));
   const content = make("div",null,"content");
   // Markdown is rendered by the server with raw HTML disabled.
   content.innerHTML = m.html;
@@ -381,6 +490,7 @@ function answer(m, index) {
       copyButton("Copy table", rows.map(row => row.map(tsvCell).join("\t")).join("\n")));
     wrap.after(toolbar);
   }
+  const codeBar = decorateCode(content, m, index);
   const actions = make("div",null,"actions");
   if (canSpeak) {
     const control = button("Read aloud", () => readReply(m, control));
@@ -412,7 +522,8 @@ function answer(m, index) {
         }));
     },"more"));
   actions.lastChild.setAttribute("aria-label","More answer options");
-  article.append(by,content,actions); return article;
+  const made = decorateCreations(m);
+  article.append(by,content,...(made ? [made] : []),...(codeBar ? [codeBar] : []),actions); return article;
 }
 function chatName(chat) {
   return chat.title || chat.messages[0]?.text || "New chat";
@@ -588,6 +699,7 @@ $("selection-side").onclick = () => {
   if (!excerpt) return;
   closePreview();
   closeSideChat();
+  closeRunner();
   sideChat = {...excerpt,model:current.model,history:[]};
   $("side-quote").textContent = excerpt.text;
   $("side-question").value = "";
@@ -655,7 +767,7 @@ $("side-question").onkeydown = event => {
 };
 
 function draw() {
-  mic.disabled = busy;
+  mic.disabled = busy || transcribing;
   renderDraftQuote();
   $("files").replaceChildren(...(current.files||[]).map((f,i)=>{
     const b=button(f.name+" ×",()=>{if(busy)return;current.files.splice(i,1);save();draw();});
@@ -666,8 +778,22 @@ function draw() {
   $("title").textContent=chatName(current);
   $("download").disabled=!current.messages.length;
   renderPicker();
-  $("recent").replaceChildren(...chats.map(historyRow));
+  renderRecent();
+  growComposer();
 }
+function renderRecent() {
+  const term = $("chat-search").value.trim().toLowerCase();
+  const matches = term ? chats.filter(chat => chatName(chat).toLowerCase().includes(term) ||
+    chat.messages.some(m => m.text?.toLowerCase().includes(term))) : chats;
+  $("recent").replaceChildren(...matches.map(historyRow));
+  if (term && !matches.length) $("recent").append(make("p", "No chats match “" + term + "”.", "history-empty"));
+  else if (!chats.length) $("recent").append(make("p", "Your chats will appear here.", "history-empty"));
+}
+$("chat-search").oninput = renderRecent;
+$("chat-search").onkeydown = e => {
+  if (e.key === "Escape") { e.target.value = ""; renderRecent(); $("question").focus(); }
+  if (e.key === "Enter") $("recent").querySelector(".history-row button")?.click();
+};
 let active, uploading=false;
 function theme(mode) {
   document.documentElement.dataset.theme=mode;
@@ -836,6 +962,12 @@ async function loadMemory() {
     if (!data.short_term.length) $("short-memory").textContent = "No retained context in this chat.";
     $("memory-counts").textContent = data.counts.total + " records · " + (data.counts.queued || 0) +
       " queued · " + (data.counts.learned || 0) + " marked learned";
+    const a = data.answers || {total:0, permanent:0, temporary:0};
+    const card = make("div", null, "answer-memory-card");
+    for (const [n, label, cls] of [[a.total,"answers remembered",""],[a.permanent,"kept permanently","perm"],[a.temporary,"temporary, expire after their time limit",""]]) {
+      const cell = make("div", null, cls); cell.append(make("b", String(n)), make("span", label)); card.append(cell);
+    }
+    $("answer-memory").replaceChildren(card);
     $("training-counts").textContent = data.pending + " queue entries · " + data.columns + " registered adapters";
     $("long-memory").replaceChildren(...data.entries.map(entry => {
       const detail = make("details");
@@ -865,8 +997,10 @@ function showPage() {
 addEventListener("hashchange", showPage);
 showPage();
 $("attach").onclick=()=>{if(!busy&&!uploading)$("fileInput").click();};
-$("fileInput").onchange=async e=>{
-  const files=[...e.target.files];e.target.value="";
+$("fileInput").onchange=e=>{const files=[...e.target.files];e.target.value="";uploadFiles(files);};
+async function uploadFiles(files){
+  if(busy||uploading||!files.length)return;
+  if(location.hash!=="#chat"&&location.hash)location.hash="chat";
   const chat=current;
   const issues=[];
   uploading=true;$("attach").disabled=$("new").disabled=$("send").disabled=true;
@@ -884,8 +1018,18 @@ $("fileInput").onchange=async e=>{
     }
     notice(issues.join(" ") || "Files attached and saved to Artifacts.");
   }catch(e){notice(e.message);}
-  finally{uploading=false;$("attach").disabled=$("new").disabled=$("send").disabled=false;if(chat.files?.length&&chat===current)save();draw();}
-};
+  finally{uploading=false;$("attach").disabled=$("new").disabled=$("send").disabled=false;if(chat.files?.length&&chat===current)save();draw();$("question").focus();}
+}
+let dragDepth=0;
+const carriesFiles=e=>[...(e.dataTransfer?.types||[])].includes("Files");
+addEventListener("dragenter",e=>{if(!carriesFiles(e))return;e.preventDefault();dragDepth++;$("drop-overlay").hidden=false;});
+addEventListener("dragover",e=>{if(carriesFiles(e))e.preventDefault();});
+addEventListener("dragleave",e=>{if(!carriesFiles(e))return;dragDepth=Math.max(0,dragDepth-1);if(!dragDepth)$("drop-overlay").hidden=true;});
+addEventListener("drop",e=>{if(!carriesFiles(e))return;e.preventDefault();dragDepth=0;$("drop-overlay").hidden=true;uploadFiles([...e.dataTransfer.files]);});
+$("question").addEventListener("paste",e=>{
+  const files=[...(e.clipboardData?.files||[])];
+  if(files.length){e.preventDefault();uploadFiles(files.map((f,i)=>f.name&&f.name!=="image.png"?f:new File([f],"pasted-image-"+Date.now()+(i?"-"+i:"")+"."+(f.type.split("/")[1]||"png"),{type:f.type})));}
+});
 function showActivity(run) {
   const stage = run.stopping ? "Stopping…" : run.stage;
   if ($("activity-stage").textContent !== stage) $("activity-stage").textContent = stage;
@@ -913,12 +1057,20 @@ function referencedFiles(text, history) {
     const named = turn.attachments.filter(file => (file.id || file.chunks) && question.includes(file.name.toLowerCase()));
     if (named.length) return named;
   }
-  const refersToFile = /\b(?:this|that|the|these|those|attached|uploaded|previous|same)\s+(?:file|table|spreadsheet|sheet|workbook|document|pdf|attachment|report|dataset)s?\b/.test(question);
+  // A file from an earlier message is only reused when the new question is clearly about it:
+  // it names the file, says "this image / the medicine / the attached pdf", or is a short follow-up
+  // ("what are its side effects?"). A new topic ("I feel hot and tired, is it serious?") starts clean.
+  const fileNoun = "(?:file|table|spreadsheet|sheet|workbook|document|doc|pdf|attachment|report|dataset|image|photo|picture|pic|screenshot|scan|medicine|tablet|capsule|strip|label|prescription|chart|graph|slide|page)s?";
+  const refersToFile = new RegExp("\\b(?:this|that|the|these|those|attached|uploaded|previous|same|above|earlier)\\s+" + fileNoun + "\\b").test(question)
+    || new RegExp("\\b(?:in|from|on)\\s+(?:the\\s+|this\\s+|my\\s+)?" + fileNoun + "\\b").test(question);
   const last = history.at(-1);
   const lastQuestion = history.findLast(turn => turn.role === "user");
-  const dependsOnConversation = /\b(?:that|those|these|them|their|it|its|above|same)\b/.test(question)
-    || /^(?:(?:ok(?:ay)?|and|so)[, ]+)?(?:what about|how many|what else|what (?:are|were) the names?|(?:list|show|give me) (?:the )?(?:student )?names|can you elaborate|explain more|summari[sz]e|compare them)\b/.test(question);
-  const continuesFileAnswer = (last?.route === "files" || lastQuestion?.attachments?.length) && dependsOnConversation;
+  const words = question.split(/\s+/).filter(Boolean).length;
+  const newTopic = /^(?:(?:hey|hi|hello|ok(?:ay)?|wesla)[, ]+)*(?:i am|i'm|im|i feel|i have|i've|my|we|tell me about|what is the|who is|who was|how to|how do|why do|when is|when did)\b/.test(question);
+  const followUp = /^(?:(?:ok(?:ay)?|and|so)[, ]+)?(?:what about|how many|what else|what (?:are|were) the names?|(?:list|show|give me) (?:the )?(?:student )?names|can you elaborate|explain more|summari[sz]e|compare them)\b/.test(question)
+    || (words <= 9 && /\b(?:that|those|these|them|their|it|its|above|same)\b/.test(question));
+  const continuesFileAnswer = (last?.route === "files" || lastQuestion?.attachments?.length) && followUp
+    && (!newTopic || /\b(?:take|use|apply|give|eat|swallow|drink|mix)\s+(?:it|this|them|these|that)\b/.test(question));
   if (!refersToFile && !continuesFileAnswer) return [];
   const recent = turns[0]?.attachments.filter(file => file.id || file.chunks) || [];
   const spreadsheets = recent.filter(file => /\.(?:xlsx|csv|tsv)$/i.test(file.name));
@@ -998,7 +1150,8 @@ async function send(text) {
   const history = retainedHistory();
   const draftFiles = current.files || [];
   const quote = current.quote;
-  const attachments = draftFiles.length ? draftFiles : quote?.files?.length ? quote.files : referencedFiles(text, history);
+  const carried = !draftFiles.length && !quote?.files?.length ? referencedFiles(text, history) : [];
+  const attachments = draftFiles.length ? draftFiles : quote?.files?.length ? quote.files : carried;
   const cached = !attachments.length && !quote && recalledAnswer(text, history);
   if (cached && !current.messages.at(-1)?.failed) {
     const prompt = {role:"user",text,attachments:[]};
@@ -1010,7 +1163,7 @@ async function send(text) {
     $("messages").append(question(prompt), answer(reply, current.messages.length - 1));
     $("scroll").scrollTop = $("scroll").scrollHeight;
     save();
-    $("recent").replaceChildren(...chats.map(historyRow));
+    renderRecent();
     if (spokenReplies.checked) readReply(reply, null);
     return;
   }
@@ -1019,7 +1172,7 @@ async function send(text) {
   delete current.quote;
   current.files = [];
   const previous = current.messages.at(-1);
-  const sentQuestion = {role:"user",text,attachments,quote:quote?.text};
+  const sentQuestion = {role:"user",text,attachments,quote:quote?.text,carried:carried.length > 0};
   if (previous?.failed && previous.text === text) current.messages.pop();
   current.messages.push(sentQuestion);
   $("question").value = "";
@@ -1117,10 +1270,26 @@ document.addEventListener("pointerdown",e=>{
   const menu = document.querySelector(".artifact-menu[open]");
   if (menu && !menu.contains(e.target)) menu.open = false;
 });
-document.querySelectorAll(".suggest button").forEach((b,i)=>b.onclick=()=>{
+document.querySelectorAll(".suggest button").forEach(b=>b.onclick=()=>{
   endDictation();
-  $("question").value=["Explain how retrieval-augmented generation works.","Compare semantic search and keyword search in a table.","Research the latest developments in local language models."][i];$("question").focus();
+  if (b.dataset.upload) { $("question").value=b.dataset.upload; if(!busy&&!uploading)$("fileInput").click(); }
+  else $("question").value=b.dataset.prompt;
+  growComposer(); $("question").focus();
 });
+function growComposer(){const t=$("question");t.style.height="auto";t.style.height=Math.min(t.scrollHeight,200)+"px";}
+$("question").addEventListener("input",growComposer);
+async function loadOverview(){
+  try{
+    const data=await (await api("overview")).json();
+    const answers=data.answers?.total||0, facts=data.facts||0;
+    if(!answers&&!facts)return;
+    const line=$("memory-line");
+    if(!line)return;
+    line.textContent="Wesla remembers "+answers.toLocaleString()+(answers===1?" answer":" answers")+" and "+facts.toLocaleString()+(facts===1?" checked fact":" checked facts")+" so far.";
+    line.hidden=false;
+  }catch{}
+}
+loadOverview();
 if(innerWidth<=750)document.body.classList.add("closed");
 draw();
 let loadingModels = false;
@@ -1141,3 +1310,63 @@ async function refreshModels() {
   }
 }
 refreshModels();
+
+// ---------- keyboard shortcuts ----------
+const SHORTCUTS = [
+  ["New chat", ["Ctrl","Shift","O"]],
+  ["Attach files or a photo", ["Ctrl","U"]],
+  ["Search chats", ["Ctrl","K"]],
+  ["Focus the message box", ["/"]],
+  ["Copy the last answer", ["Ctrl","Shift","C"]],
+  ["Show or hide the sidebar", ["Ctrl","B"]],
+  ["Memory & training", ["Ctrl","Shift","M"]],
+  ["Settings", ["Ctrl",","]],
+  ["Stop the answer, or close a pop-up", ["Esc"]],
+  ["Send the message", ["Enter"]],
+  ["New line", ["Shift","Enter"]],
+  ["Show these shortcuts", ["Ctrl","/"]],
+];
+function showShortcuts() {
+  const box = modal("Keyboard shortcuts");
+  const list = make("dl", null, "shortcut-list");
+  for (const [label, keys] of SHORTCUTS) {
+    const keysCell = make("dd");
+    keysCell.append(...keys.map(k => make("kbd", k)));
+    list.append(make("dt", label), keysCell);
+  }
+  box.append(list, make("p", "You can also drag files onto the window, or paste a screenshot into the message box."));
+}
+$("shortcuts").onclick = showShortcuts;
+function copyLastAnswer() {
+  const last = current.messages.findLast(m => m.role === "assistant");
+  if (!last) { notice("There is no answer to copy yet."); return; }
+  navigator.clipboard.writeText(textWithSources(last)).then(() => notice("Last answer copied."), () => notice("Copying is blocked in this browser."));
+}
+document.addEventListener("keydown", e => {
+  const typing = e.target.closest?.("input, textarea, select, [contenteditable]");
+  const mod = e.ctrlKey || e.metaKey;
+  const key = e.key.toLowerCase();
+  const run = action => { e.preventDefault(); action(); };
+  if ($("dialog").open && !(mod && key === "/")) return;          // Esc and outside clicks handle pop-ups
+  if (key === "escape" && busy && !e.defaultPrevented && !previewState && !sideChat) return run(stop);
+  if (mod && e.shiftKey && key === "o") return run(() => $("new").click());
+  if (mod && !e.shiftKey && key === "u") return run(() => $("attach").click());
+  if (mod && !e.shiftKey && key === "k") return run(() => {
+    document.body.classList.remove("closed"); $("chat-search").focus(); $("chat-search").select();
+  });
+  if (mod && !e.shiftKey && key === "b") return run(() => $("toggle").click());
+  if (mod && e.shiftKey && key === "c") return run(copyLastAnswer);
+  if (mod && e.shiftKey && key === "m") return run(() => { location.hash = "memory"; });
+  if (mod && key === ",") return run(() => { location.hash = "settings"; });
+  if (mod && key === "/") return run(() => $("dialog").open ? $("dialog").close() : showShortcuts());
+  if (!typing && !mod && !e.altKey && key === "/") return run(() => {
+    if (location.hash && location.hash !== "#chat") location.hash = "chat";
+    $("question").focus();
+  });
+}, {capture: true});   // runs before the Esc handlers that close panels, so Esc closes a panel or stops, not both
+// On a phone the sidebar covers the chat: tapping anywhere outside it closes it, like the other pop-ups.
+document.addEventListener("pointerdown", e => {
+  if (innerWidth > 750 || document.body.classList.contains("closed")) return;
+  if (!$("sidebar").contains(e.target) && !$("toggle").contains(e.target) && !$("dialog").open) document.body.classList.add("closed");
+});
+initRunner();

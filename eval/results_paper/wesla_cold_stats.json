@@ -1,0 +1,23 @@
+{
+ "queries": 40,
+ "route_web": 29,
+ "web_searches": 29,
+ "dedup_dropped": 1,
+ "candidates": 178,
+ "store": 113,
+ "recurrence": 30,
+ "promoted_to_learn": 10,
+ "discard": 35,
+ "route_memory": 3,
+ "blocked": 6,
+ "route_parametric": 8,
+ "pct_learn": 5.6,
+ "pct_store": 63.5,
+ "pct_discard": 19.7,
+ "memory": {
+  "ltm": 103,
+  "queued": 10,
+  "total": 113
+ },
+ "queue_pending": 10
+}

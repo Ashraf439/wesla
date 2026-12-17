@@ -1,6 +1,6 @@
 # WESLA configuration. Every key can be overridden by env vars, e.g.
 #   WESLA_JUDGE__TAU2=0.75   WESLA_LLM__OLLAMA_MODEL=llama3.2:3b
-domain = "tech-news"
+domain = "general"                      # default; each question gets its own domain (wesla/domains.py)
 data_dir = "data"
 
 [llm]
@@ -10,6 +10,7 @@ ollama_model = "llama3.2:1b"            # base learning model (columns are wesla
 groq_model = "llama-3.1-8b-instant"     # needs GROQ_API_KEY
 temperature = 0.2
 max_tokens = 512
+timeout_s = 180.0                       # CPU-only laptops need ~60-90 s for a long answer
 
 [embedding]
 backend = "sentence-transformers"       # or "hashing" (no download, lower quality)

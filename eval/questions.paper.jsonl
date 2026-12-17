@@ -1,0 +1,40 @@
+{"subset": "recent", "question": "Which city hosted the 2024 Summer Olympics?", "answers": ["Paris"]}
+{"subset": "recent", "question": "Who won the 2024 United States presidential election?", "answers": ["Trump"]}
+{"subset": "recent", "question": "Which country won the 2024 ICC Men's T20 World Cup?", "answers": ["India"]}
+{"subset": "recent", "question": "Who was elected Pope in May 2025?", "answers": ["Leo XIV", "Leo 14", "Prevost"]}
+{"subset": "recent", "question": "Which team won the 2025 Indian Premier League?", "answers": ["Royal Challengers", "RCB"]}
+{"subset": "recent", "question": "Who won the 2024 Nobel Prize in Physics?", "answers": ["Hinton", "Hopfield"]}
+{"subset": "recent", "question": "Who shared the 2024 Nobel Prize in Chemistry for protein structure prediction?", "answers": ["Hassabis", "Jumper", "Baker"]}
+{"subset": "recent", "question": "Which national team won UEFA Euro 2024?", "answers": ["Spain"]}
+{"subset": "recent", "question": "Who became Prime Minister of the United Kingdom in July 2024?", "answers": ["Starmer"]}
+{"subset": "recent", "question": "Which country won the 2025 ICC Champions Trophy?", "answers": ["India"]}
+{"subset": "recent", "question": "Who won the 2024 men's Ballon d'Or?", "answers": ["Rodri"]}
+{"subset": "recent", "question": "Who won the 2024 Formula One World Drivers' Championship?", "answers": ["Verstappen"]}
+{"subset": "recent", "question": "Which Chinese AI company released the R1 reasoning model in January 2025?", "answers": ["DeepSeek"]}
+{"subset": "recent", "question": "Which country won the 2025 ICC World Test Championship final?", "answers": ["South Africa"]}
+{"subset": "recent", "question": "Who became Chancellor of Germany in May 2025?", "answers": ["Merz"]}
+{"subset": "recent", "question": "Who won the 2025 Wimbledon men's singles title?", "answers": ["Sinner"]}
+{"subset": "recent", "question": "Who received the 2024 Nobel Peace Prize?", "answers": ["Nihon Hidankyo", "Hidankyo"]}
+{"subset": "recent", "question": "What name did Apple give the AI features it announced at WWDC 2024?", "answers": ["Apple Intelligence"]}
+{"subset": "recent", "question": "Which team won Super Bowl LIX in February 2025?", "answers": ["Eagles"]}
+{"subset": "recent", "question": "Who became President of Sri Lanka in September 2024?", "answers": ["Dissanayake"]}
+{"subset": "stable", "question": "What is retrieval-augmented generation?", "answers": ["retriev"]}
+{"subset": "stable", "question": "In what year was the transformer architecture introduced?", "answers": ["2017"]}
+{"subset": "stable", "question": "What paper introduced the transformer?", "answers": ["Attention Is All You Need"]}
+{"subset": "stable", "question": "What does LoRA stand for?", "answers": ["low-rank adaptation", "low rank adaptation"]}
+{"subset": "stable", "question": "Which matrix does elastic weight consolidation use to weigh parameter importance?", "answers": ["Fisher"]}
+{"subset": "stable", "question": "Who proposed progressive neural networks?", "answers": ["Rusu", "DeepMind"]}
+{"subset": "stable", "question": "Which company created the PyTorch framework?", "answers": ["Meta", "Facebook"]}
+{"subset": "stable", "question": "What does RLHF stand for?", "answers": ["reinforcement learning from human feedback"]}
+{"subset": "stable", "question": "Who introduced LoRA low-rank adaptation and when?", "answers": ["2021", "Hu"]}
+{"subset": "stable", "question": "What does elastic weight consolidation penalise?", "answers": ["fisher", "important weights", "important parameters"]}
+{"subset": "stable", "question": "What does EWC stand for in continual learning?", "answers": ["elastic weight consolidation"]}
+{"subset": "stable", "question": "Which company developed the BERT language model?", "answers": ["Google"]}
+{"subset": "stable", "question": "What does GPU stand for?", "answers": ["graphics processing unit"]}
+{"subset": "stable", "question": "In what year was the Python programming language first released?", "answers": ["1991"]}
+{"subset": "stable", "question": "What is the capital of Australia?", "answers": ["Canberra"]}
+{"subset": "stable", "question": "Who developed the theory of general relativity?", "answers": ["Einstein"]}
+{"subset": "stable", "question": "What does MAML stand for in meta-learning?", "answers": ["model-agnostic meta-learning", "model agnostic meta learning"]}
+{"subset": "stable", "question": "Which company released the LLaMA family of language models?", "answers": ["Meta", "Facebook"]}
+{"subset": "stable", "question": "What is the chemical symbol for gold?", "answers": ["Au"]}
+{"subset": "stable", "question": "Who wrote the novel Pride and Prejudice?", "answers": ["Austen"]}

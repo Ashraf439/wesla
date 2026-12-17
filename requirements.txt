@@ -1,6 +1,7 @@
 # live app (laptop / HF Space, CPU)
 numpy>=1.26
 requests>=2.31
+psutil>=5.9           # the code runner stops endless loops by CPU time
 sentence-transformers>=3.0
 faiss-cpu>=1.8
 datasketch>=1.6
@@ -15,3 +16,11 @@ openpyxl>=3.1
 PyMuPDF>=1.26
 markdown-it-py>=3
 rapidocr-onnxruntime>=1.4,<2; platform_system != 'Windows'
+# Word, PowerPoint, HTML, EPUB, Outlook, ZIP and web pages as Markdown (Microsoft MarkItDown)
+markitdown[docx,pptx,xlsx,xls,pdf,outlook]>=0.1.10
+# Optional, installed separately (not from PyPI; the PyPI "agent-reach" package is a different project):
+#   Agent-Reach for YouTube / X / Reddit / GitHub / Bilibili links: https://github.com/Panniantong/Agent-Reach
+# Dictation uses Whisper through transformers (comes with sentence-transformers) and needs ffmpeg:
+#   winget install Gyan.FFmpeg
+# pictures for "create an image of ..." and for decks (SDXS, one step on the CPU; the model downloads once, about 2.7 GB)
+diffusers>=0.32

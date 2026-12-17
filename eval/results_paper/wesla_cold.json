@@ -1,0 +1,568 @@
+{
+ "condition": "wesla_cold",
+ "n": 40,
+ "correct": 30,
+ "by_subset": {
+  "recent": {
+   "n": 20,
+   "correct": 15
+  },
+  "stable": {
+   "n": 20,
+   "correct": 15
+  }
+ },
+ "routes": {
+  "web": 29,
+  "memory": 3,
+  "parametric": 8
+ },
+ "mean_latency_s": 39.12,
+ "with_sources": 27,
+ "items": [
+  {
+   "subset": "recent",
+   "q": "Which city hosted the 2024 Summer Olympics?",
+   "ok": true,
+   "route": "web",
+   "latency_s": 35.9,
+   "n_sources": 4,
+   "sources": [
+    "https://simple.wikipedia.org/wiki/2024_Summer_Olympics",
+    "https://en.wikipedia.org/wiki/2024_Summer_Olympics",
+    "https://www.espn.com/olympics/story/_/id/40676639/why-paris-hosting-2024-olympics-french-facts-know"
+   ],
+   "pred": "[1] According to the passage, Paris hosted the 2024 Summer Olympics.",
+   "gen": "ollama:llama3.2:1b"
+  },
+  {
+   "subset": "recent",
+   "q": "Who won the 2024 United States presidential election?",
+   "ok": true,
+   "route": "web",
+   "latency_s": 39.69,
+   "n_sources": 4,
+   "sources": [
+    "https://en.wikipedia.org/wiki/2024_United_States_presidential_election",
+    "https://www.britannica.com/event/United-States-presidential-election-of-2024",
+    "https://en.wikipedia.org/wiki/2024_United_States_elections"
+   ],
+   "pred": "Donald Trump won the 2024 United States presidential election. [1]",
+   "gen": "ollama:llama3.2:1b"
+  },
+  {
+   "subset": "recent",
+   "q": "Which country won the 2024 ICC Men's T20 World Cup?",
+   "ok": true,
+   "route": "web",
+   "latency_s": 41.94,
+   "n_sources": 4,
+   "sources": [
+    "https://en.wikipedia.org/wiki/2024_Men's_T20_World_Cup_final",
+    "https://en.wikipedia.org/wiki/2024_Men's_T20_World_Cup",
+    "https://www.topendsports.com/events/cricket/world-twenty20/winners.htm"
+   ],
+   "pred": "India won the 2024 ICC Men's T20 World Cup.",
+   "gen": "ollama:llama3.2:1b"
+  },
+  {
+   "subset": "recent",
+   "q": "Who was elected Pope in May 2025?",
+   "ok": true,
+   "route": "web",
+   "latency_s": 42.07,
+   "n_sources": 3,
+   "sources": [
+    "https://en.wikipedia.org/wiki/Cardinal_electors_in_the_2025_conclave",
+    "https://www.cnn.com/2026/03/01/europe/pope-leo-conclave-election-book-intl",
+    "https://en.wikipedia.org/wiki/2025_conclave"
+   ],
+   "pred": "[1] According to the passage, Cardinal Robert Francis Prevost was elected Pope Leo XIV by the conclave on 8 May 2025.\n\n[2] [3] [4] [5] These passages all confirm that Cardinal Robert Francis Prevost was elected Pope Leo XIV in the conclave of May 2025.\n\n[6] Since the question asks for information ab",
+   "gen": "ollama:llama3.2:1b"
+  },
+  {
+   "subset": "recent",
+   "q": "Which team won the 2025 Indian Premier League?",
+   "ok": false,
+   "route": "web",
+   "latency_s": 39.58,
+   "n_sources": 0,
+   "sources": [],
+   "pred": "I couldn\u2019t verify the current answer from a reliable source.",
+   "gen": null
+  },
+  {
+   "subset": "recent",
+   "q": "Who won the 2024 Nobel Prize in Physics?",
+   "ok": true,
+   "route": "web",
+   "latency_s": 34.24,
+   "n_sources": 5,
+   "sources": [
+    "https://www.nature.com/collections/ehbjaifcgc",
+    "https://www.reuters.com/science/hopfield-hinton-win-2024-nobel-prize-physics-2024-10-08/",
+    "https://www.cnn.com/2024/10/08/science/nobel-prize-physics-hopfield-hinton-machine-learning-intl"
+   ],
+   "pred": "John J. Hopfield and Geoffrey E. Hinton won the 2024 Nobel Prize in Physics.",
+   "gen": "ollama:llama3.2:1b"
+  },
+  {
+   "subset": "recent",
+   "q": "Who shared the 2024 Nobel Prize in Chemistry for protein structure prediction?",
+   "ok": false,
+   "route": "memory",
+   "latency_s": 22.48,
+   "n_sources": 4,
+   "sources": [
+    "https://www.nature.com/collections/ehbjaifcgc",
+    "https://en.wikipedia.org/wiki/2024_Nobel_Prizes",
+    "https://www.cnn.com/2024/10/08/science/nobel-prize-physics-hopfield-hinton-machine-learning-intl"
+   ],
+   "pred": "Han Kang (South Korea)",
+   "gen": "ollama:llama3.2:1b"
+  },
+  {
+   "subset": "recent",
+   "q": "Which national team won UEFA Euro 2024?",
+   "ok": true,
+   "route": "web",
+   "latency_s": 43.64,
+   "n_sources": 3,
+   "sources": [
+    "https://en.wikipedia.org/wiki/UEFA_Euro_2024_Final",
+    "https://www.myfootballfacts.com/uefa/uefa-nations/euro-2024/",
+    "https://en.wikipedia.org/wiki/UEFA_Euro_2024"
+   ],
+   "pred": "[1] Spain won UEFA Euro 2024, defeating England in the final.",
+   "gen": "ollama:llama3.2:1b"
+  },
+  {
+   "subset": "recent",
+   "q": "Who became Prime Minister of the United Kingdom in July 2024?",
+   "ok": false,
+   "route": "web",
+   "latency_s": 52.18,
+   "n_sources": 0,
+   "sources": [],
+   "pred": "I'm not aware of the current situation, and I don't want to provide any information that might be outdated. If you're looking for information on the current Prime Minister of the United Kingdom, I recommend checking a reliable news source for the most up-to-date information.\n\n_No sources were found ",
+   "gen": "ollama:llama3.2:1b"
+  },
+  {
+   "subset": "recent",
+   "q": "Which country won the 2025 ICC Champions Trophy?",
+   "ok": true,
+   "route": "web",
+   "latency_s": 61.34,
+   "n_sources": 3,
+   "sources": [
+    "https://thecricscope.com/cricket-statistics/champions-trophy-winners-list/",
+    "https://www.icc-cricket.com/tournaments/champions-trophy-2025",
+    "https://www.cricinfo.com/series/icc-champions-trophy-2024-25-1459031/india-vs-new-zealand-final-1466428/full-scorecard"
+   ],
+   "pred": "[1] According to the CONTEXT passage, India won the 2025 ICC Champions Trophy, beating New Zealand by four wickets at the Dubai International Cricket Stadium on 9 March 2025.",
+   "gen": "ollama:llama3.2:1b"
+  },
+  {
+   "subset": "recent",
+   "q": "Who won the 2024 men's Ballon d'Or?",
+   "ok": true,
+   "route": "web",
+   "latency_s": 42.34,
+   "n_sources": 4,
+   "sources": [
+    "https://en.wikipedia.org/wiki/2024_Ballon_d'Or",
+    "https://www.uefa.com/ballondor/news/0292-1c33aa864c69-d47a84004f4d-1000--rodri-wins-2024-men-s-ballon-d-or/",
+    "https://www.sportingnews.com/us/soccer/news/who-won-ballon-dor-2024-final-results-award-winners-nominees/87e04c7451877c3f4abf5a1b"
+   ],
+   "pred": "The winner of the 2024 men's Ballon d'Or was Rodri [1].",
+   "gen": "ollama:llama3.2:1b"
+  },
+  {
+   "subset": "recent",
+   "q": "Who won the 2024 Formula One World Drivers' Championship?",
+   "ok": true,
+   "route": "web",
+   "latency_s": 42.46,
+   "n_sources": 2,
+   "sources": [
+    "https://www.f1-fansite.com/f1-results/f1-standings-2024-championship/",
+    "https://www.formulaonehistory.com/seasons/2024-f1-world-championship/"
+   ],
+   "pred": "Max Verstappen [1] won the 2024 Formula One World Drivers' Championship with 437 points, finishing 63 points ahead of Lando Norris.",
+   "gen": "ollama:llama3.2:1b"
+  },
+  {
+   "subset": "recent",
+   "q": "Which Chinese AI company released the R1 reasoning model in January 2025?",
+   "ok": true,
+   "route": "web",
+   "latency_s": 99.11,
+   "n_sources": 5,
+   "sources": [
+    "https://singularitymoments.com/deepseek-r1-reasoning-model/",
+    "https://arstechnica.com/ai/2025/01/china-is-catching-up-with-americas-best-reasoning-ai-models/",
+    "https://baike.baidu.com/en/item/DeepSeek-R1/944501"
+   ],
+   "pred": "According to the CONTEXT passages, the Chinese AI company that released the R1 reasoning model in January 2025 is DeepSeek.",
+   "gen": "ollama:llama3.2:1b"
+  },
+  {
+   "subset": "recent",
+   "q": "Which country won the 2025 ICC World Test Championship final?",
+   "ok": true,
+   "route": "web",
+   "latency_s": 43.3,
+   "n_sources": 4,
+   "sources": [
+    "https://en.wikipedia.org/wiki/2025_World_Test_Championship_final",
+    "https://www.timesnownews.com/sports/cricket/list-of-world-test-championship-winners-photo-gallery-151961243",
+    "https://en.wikipedia.org/wiki/World_Test_Championship"
+   ],
+   "pred": "The answer is South Africa. According to the CONTEXT passages, South Africa won the 2025 ICC World Test Championship final by defeating Australia at Lord's.",
+   "gen": "ollama:llama3.2:1b"
+  },
+  {
+   "subset": "recent",
+   "q": "Who became Chancellor of Germany in May 2025?",
+   "ok": true,
+   "route": "web",
+   "latency_s": 37.29,
+   "n_sources": 5,
+   "sources": [
+    "https://testbook.com/question-answer/who-became-the-chancellor-of-germany-on-may-6-202--694f6491ea7138839ad0d9b6",
+    "https://bisi.org.uk/reports/germany-has-a-new-chancellor-friedrich-merz",
+    "https://en.wikipedia.org/wiki/Friedrich_Merz"
+   ],
+   "pred": "Friedrich Merz became the Chancellor of Germany on May 6, 2025.",
+   "gen": "ollama:llama3.2:1b"
+  },
+  {
+   "subset": "recent",
+   "q": "Who won the 2025 Wimbledon men's singles title?",
+   "ok": true,
+   "route": "web",
+   "latency_s": 38.32,
+   "n_sources": 4,
+   "sources": [
+    "https://en.wikipedia.org/wiki/2025_Wimbledon_Championships",
+    "https://currentaffairs.adda247.com/wimbledon-2025-full-list-of-winners-and-prize-money/",
+    "https://www.espn.com/tennis/story/_/id/40453484/wimbledon-winners-mens-womens-singles-champions-list"
+   ],
+   "pred": "Jannik Sinner won the 2025 Wimbledon men's singles title.",
+   "gen": "ollama:llama3.2:1b"
+  },
+  {
+   "subset": "recent",
+   "q": "Who received the 2024 Nobel Peace Prize?",
+   "ok": false,
+   "route": "memory",
+   "latency_s": 4.02,
+   "n_sources": 2,
+   "sources": [
+    "https://www.nature.com/collections/ehbjaifcgc",
+    "https://en.wikipedia.org/wiki/2024_Nobel_Prizes"
+   ],
+   "pred": "[1] According to the passage, the 2024 Nobel Peace Prize was awarded to the Royal Swedish Academy of Sciences.",
+   "gen": "ollama:llama3.2:1b"
+  },
+  {
+   "subset": "recent",
+   "q": "What name did Apple give the AI features it announced at WWDC 2024?",
+   "ok": true,
+   "route": "web",
+   "latency_s": 51.16,
+   "n_sources": 4,
+   "sources": [
+    "https://www.irishtimes.com/business/2024/06/12/what-did-apple-announce-at-wwdc-2024/",
+    "https://techcrunch.com/2024/06/13/everything-apple-announced-wwdc-2024/",
+    "https://www.cnbc.com/2024/06/10/apple-wwdc-live-updates.html"
+   ],
+   "pred": "Apple named the AI features they announced at WWDC 2024 as \"Apple Intelligence\".",
+   "gen": "ollama:llama3.2:1b"
+  },
+  {
+   "subset": "recent",
+   "q": "Which team won Super Bowl LIX in February 2025?",
+   "ok": false,
+   "route": "web",
+   "latency_s": 40.13,
+   "n_sources": 0,
+   "sources": [],
+   "pred": "I couldn\u2019t verify the current answer from a reliable source.",
+   "gen": null
+  },
+  {
+   "subset": "recent",
+   "q": "Who became President of Sri Lanka in September 2024?",
+   "ok": true,
+   "route": "web",
+   "latency_s": 53.3,
+   "n_sources": 4,
+   "sources": [
+    "https://www.thehindu.com/news/international/anura-kumara-dissanayake-elected-sri-lanka-president/article68671042.ece",
+    "https://www.bbc.com/news/articles/c206l7pz5v1o",
+    "https://en.wikipedia.org/wiki/President_of_Sri_Lanka"
+   ],
+   "pred": "Anura Kumara Dissanayake became the President of Sri Lanka in September 2024.",
+   "gen": "ollama:llama3.2:1b"
+  },
+  {
+   "subset": "stable",
+   "q": "What is retrieval-augmented generation?",
+   "ok": true,
+   "route": "web",
+   "latency_s": 48.22,
+   "n_sources": 4,
+   "sources": [
+    "https://aws.amazon.com/what-is/retrieval-augmented-generation/",
+    "https://www.redhat.com/en/topics/ai/what-is-retrieval-augmented-generation",
+    "https://en.wikipedia.org/wiki/Retrieval-augmented_generation"
+   ],
+   "pred": "1. Retrieval-Augmented Generation (RAG) is a technique that improves the quality and relevance of answers from a generative AI application by linking the pre-trained knowledge of a large language model (LLM) to external resources.",
+   "gen": "ollama:llama3.2:1b"
+  },
+  {
+   "subset": "stable",
+   "q": "In what year was the transformer architecture introduced?",
+   "ok": false,
+   "route": "web",
+   "latency_s": 51.47,
+   "n_sources": 0,
+   "sources": [],
+   "pred": "The transformer architecture was introduced in 1959 by Claude Shannon.\n\n_No sources were found for this question; this answer is from the model's own knowledge._",
+   "gen": "ollama:llama3.2:1b"
+  },
+  {
+   "subset": "stable",
+   "q": "What paper introduced the transformer?",
+   "ok": true,
+   "route": "web",
+   "latency_s": 43.34,
+   "n_sources": 3,
+   "sources": [
+    "https://parseur.com/blog/attention-is-all-you-need",
+    "https://en.wikipedia.org/wiki/Attention_Is_All_You_Need",
+    "https://en.wikipedia.org/wiki/Transformer_(deep_learning)"
+   ],
+   "pred": "[1] The 2017 paper \"Attention Is All You Need\" introduced the Transformer architecture.\n\n[2] The original Transformer paper delivered better performance with lower computational cost.\n\n[3] The Transformer architecture rapidly replaced RNNs across nearly every major AI field.\n\n[3] The Transformer app",
+   "gen": "ollama:llama3.2:1b"
+  },
+  {
+   "subset": "stable",
+   "q": "What does LoRA stand for?",
+   "ok": false,
+   "route": "web",
+   "latency_s": 79.32,
+   "n_sources": 1,
+   "sources": [
+    "https://en.wikipedia.org/wiki/Lori_Saunders"
+   ],
+   "pred": "LoRA stands for Lori Saunders.",
+   "gen": "ollama:llama3.2:1b"
+  },
+  {
+   "subset": "stable",
+   "q": "Which matrix does elastic weight consolidation use to weigh parameter importance?",
+   "ok": false,
+   "route": "web",
+   "latency_s": 44.31,
+   "n_sources": 0,
+   "sources": [],
+   "pred": "Elastic weight consolidation uses a permutation matrix to weigh parameter importance.\n\n_No sources were found for this question; this answer is from the model's own knowledge._",
+   "gen": "ollama:llama3.2:1b"
+  },
+  {
+   "subset": "stable",
+   "q": "Who proposed progressive neural networks?",
+   "ok": true,
+   "route": "web",
+   "latency_s": 44.44,
+   "n_sources": 4,
+   "sources": [
+    "https://github.com/hengdashi/pnn",
+    "https://arxiv.org/pdf/1606.04671",
+    "https://en.wikipedia.org/wiki/History_of_artificial_neural_networks"
+   ],
+   "pred": "Based on the CONTEXT passages, it can be concluded that the Progressive Neural Networks were proposed by Google DeepMind, specifically by Gaohong Liu, Jintao Jiang, and Hengda Shi.",
+   "gen": "ollama:llama3.2:1b"
+  },
+  {
+   "subset": "stable",
+   "q": "Which company created the PyTorch framework?",
+   "ok": true,
+   "route": "web",
+   "latency_s": 47.7,
+   "n_sources": 5,
+   "sources": [
+    "https://en.wikipedia.org/wiki/PyTorch",
+    "https://bizzfora.com/blogs/company/what-company-made-pytorch",
+    "https://unanswered.io/guide/who-owns-pytorch-meta-role"
+   ],
+   "pred": "Based on the provided CONTEXT passages, it appears that Meta Platforms, Inc. (previously known as Facebook) created the PyTorch framework. [1] This is supported by the fact that PyTorch was created by Meta Platforms, Inc., a global leader in social media and technology innovation, and was originally",
+   "gen": "ollama:llama3.2:1b"
+  },
+  {
+   "subset": "stable",
+   "q": "What does RLHF stand for?",
+   "ok": true,
+   "route": "web",
+   "latency_s": 91.27,
+   "n_sources": 4,
+   "sources": [
+    "https://www.opentrain.ai/blog/rlhf-explained-for-job-seekers/",
+    "https://annotation.academy/glossary/rlhf",
+    "https://www.masaischool.com/blog/what-is-rlhf-definition-examples/"
+   ],
+   "pred": "1. RLHF stands for Reinforcement Learning from Human Feedback. [1]\n\n2. RLHF stands for Reinforcement Learning from Human Feedback. It tunes a model using human judgements of its outputs instead of a hand-written reward function. [1]\n\n3. RLHF stands for Reinforcement Learning from Human Feedback. It ",
+   "gen": "ollama:llama3.2:1b"
+  },
+  {
+   "subset": "stable",
+   "q": "Who introduced LoRA low-rank adaptation and when?",
+   "ok": false,
+   "route": "web",
+   "latency_s": 94.52,
+   "n_sources": 5,
+   "sources": [
+    "https://arxiv.org/abs/2106.09685",
+    "https://iclr.cc/virtual/2022/poster/6319",
+    "https://arxiv.org/html/2106.09685"
+   ],
+   "pred": "[1] According to the passage, LoRA was introduced by researchers at Microsoft.",
+   "gen": "ollama:llama3.2:1b"
+  },
+  {
+   "subset": "stable",
+   "q": "What does elastic weight consolidation penalise?",
+   "ok": false,
+   "route": "web",
+   "latency_s": 47.76,
+   "n_sources": 5,
+   "sources": [
+    "https://arxiv.org/html/2611.16039v3",
+    "https://arxiv.org/pdf/1712.03847",
+    "https://inferensys.com/glossary/continuous-model-learning-systems/catastrophic-forgetting-mitigation/elastic-weight-consolidation-ewc"
+   ],
+   "pred": "[1] According to [1], Elastic Weight Consolidation (EWC) penalizes changes to important neural network parameters.\n\n[3] EWC also penalizes changes to important neural network parameters, according to [3].\n\n[4] According to [4], Elastic Weight Consolidation (EWC) penalizes changes to important neural",
+   "gen": "ollama:llama3.2:1b"
+  },
+  {
+   "subset": "stable",
+   "q": "What does EWC stand for in continual learning?",
+   "ok": true,
+   "route": "memory",
+   "latency_s": 9.49,
+   "n_sources": 4,
+   "sources": [
+    "https://www.researchgate.net/publication/321745400_On_Quadratic_Penalties_in_Elastic_Weight_Consolidation",
+    "https://arxiv.org/html/2611.16039v3",
+    "https://arxiv.org/pdf/1712.03847"
+   ],
+   "pred": "EWC stands for Elastic Weight Consolidation.",
+   "gen": "ollama:llama3.2:1b"
+  },
+  {
+   "subset": "stable",
+   "q": "Which company developed the BERT language model?",
+   "ok": true,
+   "route": "parametric",
+   "latency_s": 3.55,
+   "n_sources": 0,
+   "sources": [],
+   "pred": "BERT (Bidirectional Encoder Representations from Transformers) was developed by Google.",
+   "gen": "ollama:llama3.2:1b"
+  },
+  {
+   "subset": "stable",
+   "q": "What does GPU stand for?",
+   "ok": true,
+   "route": "parametric",
+   "latency_s": 2.98,
+   "n_sources": 0,
+   "sources": [],
+   "pred": "GPU stands for Graphics Processing Unit.",
+   "gen": "ollama:llama3.2:1b"
+  },
+  {
+   "subset": "stable",
+   "q": "In what year was the Python programming language first released?",
+   "ok": true,
+   "route": "parametric",
+   "latency_s": 3.67,
+   "n_sources": 0,
+   "sources": [],
+   "pred": "Python was first released in 1991 by Guido van Rossum.",
+   "gen": "ollama:llama3.2:1b"
+  },
+  {
+   "subset": "stable",
+   "q": "What is the capital of Australia?",
+   "ok": true,
+   "route": "parametric",
+   "latency_s": 3.27,
+   "n_sources": 0,
+   "sources": [],
+   "pred": "The capital of Australia is Canberra.",
+   "gen": "ollama:llama3.2:1b"
+  },
+  {
+   "subset": "stable",
+   "q": "Who developed the theory of general relativity?",
+   "ok": true,
+   "route": "parametric",
+   "latency_s": 3.3,
+   "n_sources": 0,
+   "sources": [],
+   "pred": "Albert Einstein developed the theory of general relativity.",
+   "gen": "ollama:llama3.2:1b"
+  },
+  {
+   "subset": "stable",
+   "q": "What does MAML stand for in meta-learning?",
+   "ok": true,
+   "route": "web",
+   "latency_s": 71.95,
+   "n_sources": 3,
+   "sources": [
+    "https://inferensys.com/glossary/continuous-model-learning-systems/dynamic-neural-architectures/maml-model-agnostic-meta-learning",
+    "https://interactive-maml.github.io/maml.html",
+    "https://plonerma.github.io/understanding-maml/maml.html"
+   ],
+   "pred": "MAML stands for Model-Agnostic Meta-Learning.",
+   "gen": "ollama:llama3.2:1b"
+  },
+  {
+   "subset": "stable",
+   "q": "Which company released the LLaMA family of language models?",
+   "ok": true,
+   "route": "parametric",
+   "latency_s": 3.31,
+   "n_sources": 0,
+   "sources": [],
+   "pred": "The LLaMA family of language models was released by Meta AI.",
+   "gen": "ollama:llama3.2:1b"
+  },
+  {
+   "subset": "stable",
+   "q": "What is the chemical symbol for gold?",
+   "ok": true,
+   "route": "parametric",
+   "latency_s": 3.01,
+   "n_sources": 0,
+   "sources": [],
+   "pred": "The chemical symbol for gold is Au.",
+   "gen": "ollama:llama3.2:1b"
+  },
+  {
+   "subset": "stable",
+   "q": "Who wrote the novel Pride and Prejudice?",
+   "ok": true,
+   "route": "parametric",
+   "latency_s": 3.49,
+   "n_sources": 0,
+   "sources": [],
+   "pred": "The novel \"Pride and Prejudice\" was written by Jane Austen.",
+   "gen": "ollama:llama3.2:1b"
+  }
+ ]
+}

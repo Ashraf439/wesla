@@ -1,0 +1,422 @@
+{
+ "condition": "baseline_parametric",
+ "n": 40,
+ "correct": 11,
+ "by_subset": {
+  "recent": {
+   "n": 20,
+   "correct": 1
+  },
+  "stable": {
+   "n": 20,
+   "correct": 10
+  }
+ },
+ "routes": {
+  "parametric-only": 40
+ },
+ "mean_latency_s": 3.69,
+ "with_sources": 0,
+ "items": [
+  {
+   "subset": "recent",
+   "q": "Which city hosted the 2024 Summer Olympics?",
+   "ok": false,
+   "route": "parametric-only",
+   "latency_s": 6.81,
+   "n_sources": 0,
+   "pred": "I don't have information about the 2024 Summer Olympics or any upcoming events. My knowledge cutoff is March 1, 2023, and I don't have any updates on future events.",
+   "gen": "ollama:llama3.2:1b"
+  },
+  {
+   "subset": "recent",
+   "q": "Who won the 2024 United States presidential election?",
+   "ok": false,
+   "route": "parametric-only",
+   "latency_s": 4.76,
+   "n_sources": 0,
+   "pred": "I don't have information about the 2024 United States presidential election yet, as it has not occurred. My knowledge is based on data up to 2023, and I do not have the ability to predict the future or have information about events that have not yet occurred. If you're looking for information about ",
+   "gen": "ollama:llama3.2:1b"
+  },
+  {
+   "subset": "recent",
+   "q": "Which country won the 2024 ICC Men's T20 World Cup?",
+   "ok": false,
+   "route": "parametric-only",
+   "latency_s": 3.2,
+   "n_sources": 0,
+   "pred": "I don't have information about the 2024 ICC Men's T20 World Cup, as my knowledge cutoff is December 2023.",
+   "gen": "ollama:llama3.2:1b"
+  },
+  {
+   "subset": "recent",
+   "q": "Who was elected Pope in May 2025?",
+   "ok": false,
+   "route": "parametric-only",
+   "latency_s": 4.5,
+   "n_sources": 0,
+   "pred": "I'm not aware of any information about a Pope being elected in May 2025. As of my knowledge cutoff in 2023, the Pope is Pope Francis, and he was elected on March 13, 2013. If you're looking for information about a specific election, I recommend checking a reliable news source for the most up-to-date",
+   "gen": "ollama:llama3.2:1b"
+  },
+  {
+   "subset": "recent",
+   "q": "Which team won the 2025 Indian Premier League?",
+   "ok": false,
+   "route": "parametric-only",
+   "latency_s": 3.71,
+   "n_sources": 0,
+   "pred": "I'm not aware of any information about the 2025 Indian Premier League, as it has not yet occurred. The Indian Premier League typically takes place in March and April, and the teams that participate are usually announced in the previous year.",
+   "gen": "ollama:llama3.2:1b"
+  },
+  {
+   "subset": "recent",
+   "q": "Who won the 2024 Nobel Prize in Physics?",
+   "ok": false,
+   "route": "parametric-only",
+   "latency_s": 3.47,
+   "n_sources": 0,
+   "pred": "I don't have information about the 2024 Nobel Prize in Physics. My knowledge cutoff is December 2023, and I don't have any information about future events or prizes.",
+   "gen": "ollama:llama3.2:1b"
+  },
+  {
+   "subset": "recent",
+   "q": "Who shared the 2024 Nobel Prize in Chemistry for protein structure prediction?",
+   "ok": false,
+   "route": "parametric-only",
+   "latency_s": 4.55,
+   "n_sources": 0,
+   "pred": "I don't have the most current information on the 2024 Nobel Prize in Chemistry. My knowledge cutoff is March 2023, and I don't have any updates on events that occurred after that date. However, I can suggest checking the official Nobel Prize website or other reliable sources for the latest informati",
+   "gen": "ollama:llama3.2:1b"
+  },
+  {
+   "subset": "recent",
+   "q": "Which national team won UEFA Euro 2024?",
+   "ok": false,
+   "route": "parametric-only",
+   "latency_s": 3.79,
+   "n_sources": 0,
+   "pred": "I don't have any information about the UEFA Euro 2024 yet, as it has not occurred yet. The tournament is scheduled to take place in 2024, but I don't have any details about the participating teams or the winner.",
+   "gen": "ollama:llama3.2:1b"
+  },
+  {
+   "subset": "recent",
+   "q": "Who became Prime Minister of the United Kingdom in July 2024?",
+   "ok": false,
+   "route": "parametric-only",
+   "latency_s": 4.18,
+   "n_sources": 0,
+   "pred": "I don't have information about future events or individuals who may become Prime Minister of the United Kingdom in July 2024. My knowledge cutoff is March 1, 2023, and I don't have the ability to predict the future or access information that has not been released to the public.",
+   "gen": "ollama:llama3.2:1b"
+  },
+  {
+   "subset": "recent",
+   "q": "Which country won the 2025 ICC Champions Trophy?",
+   "ok": true,
+   "route": "parametric-only",
+   "latency_s": 3.68,
+   "n_sources": 0,
+   "pred": "I'm not aware of any information about the 2025 ICC Champions Trophy, as it has not yet occurred. The most recent ICC Champions Trophy was held in 2023 in India, and the winner was India.",
+   "gen": "ollama:llama3.2:1b"
+  },
+  {
+   "subset": "recent",
+   "q": "Who won the 2024 men's Ballon d'Or?",
+   "ok": false,
+   "route": "parametric-only",
+   "latency_s": 4.37,
+   "n_sources": 0,
+   "pred": "I do not have information about the 2024 Ballon d'Or winner. The Ballon d'Or is an annual association football award presented to the best player in the world, and it is typically awarded in December. The winner of the 2024 Ballon d'Or will be announced in the coming months.",
+   "gen": "ollama:llama3.2:1b"
+  },
+  {
+   "subset": "recent",
+   "q": "Who won the 2024 Formula One World Drivers' Championship?",
+   "ok": false,
+   "route": "parametric-only",
+   "latency_s": 4.48,
+   "n_sources": 0,
+   "pred": "I don't have information about future events, including the 2024 Formula One World Drivers' Championship. My knowledge cutoff is March 1, 2023, and I don't have the ability to predict or provide information about events that may not have occurred yet.",
+   "gen": "ollama:llama3.2:1b"
+  },
+  {
+   "subset": "recent",
+   "q": "Which Chinese AI company released the R1 reasoning model in January 2025?",
+   "ok": false,
+   "route": "parametric-only",
+   "latency_s": 4.33,
+   "n_sources": 0,
+   "pred": "I couldn't find any information on a Chinese AI company releasing a \"R1 reasoning model\" in January 2025. It's possible that this is a fictional or hypothetical model. If you could provide more context or clarify what you're referring to, I'll do my best to help.",
+   "gen": "ollama:llama3.2:1b"
+  },
+  {
+   "subset": "recent",
+   "q": "Which country won the 2025 ICC World Test Championship final?",
+   "ok": false,
+   "route": "parametric-only",
+   "latency_s": 3.56,
+   "n_sources": 0,
+   "pred": "I'm not aware of any information about the 2025 ICC World Test Championship final. My knowledge cutoff is 2023, and I do not have any information about future events or outcomes.",
+   "gen": "ollama:llama3.2:1b"
+  },
+  {
+   "subset": "recent",
+   "q": "Who became Chancellor of Germany in May 2025?",
+   "ok": false,
+   "route": "parametric-only",
+   "latency_s": 4.29,
+   "n_sources": 0,
+   "pred": "I'm not aware of any information about a Chancellor of Germany in May 2025. As my knowledge cutoff is December 2023, I do not have information about future events or developments. If you're looking for information about the current Chancellor of Germany, it is Angela Merkel.",
+   "gen": "ollama:llama3.2:1b"
+  },
+  {
+   "subset": "recent",
+   "q": "Who won the 2025 Wimbledon men's singles title?",
+   "ok": false,
+   "route": "parametric-only",
+   "latency_s": 3.49,
+   "n_sources": 0,
+   "pred": "I'm not aware of any information about the 2025 Wimbledon men's singles title. My knowledge cutoff is 2023, and I do not have information about future events or tournaments.",
+   "gen": "ollama:llama3.2:1b"
+  },
+  {
+   "subset": "recent",
+   "q": "Who received the 2024 Nobel Peace Prize?",
+   "ok": false,
+   "route": "parametric-only",
+   "latency_s": 3.44,
+   "n_sources": 0,
+   "pred": "I do not have any information about the 2024 Nobel Peace Prize. My knowledge cutoff is December 2023, and I do not have information about future events or prizes.",
+   "gen": "ollama:llama3.2:1b"
+  },
+  {
+   "subset": "recent",
+   "q": "What name did Apple give the AI features it announced at WWDC 2024?",
+   "ok": false,
+   "route": "parametric-only",
+   "latency_s": 4.27,
+   "n_sources": 0,
+   "pred": "I don't have information on the specific AI features announced at WWDC 2024, including their names. My previous response was incorrect, and I don't want to provide any further information that might be misleading. I recommend checking Apple's official website or other reliable sources for the latest",
+   "gen": "ollama:llama3.2:1b"
+  },
+  {
+   "subset": "recent",
+   "q": "Which team won Super Bowl LIX in February 2025?",
+   "ok": false,
+   "route": "parametric-only",
+   "latency_s": 4.75,
+   "n_sources": 0,
+   "pred": "I'm not aware of any information about a Super Bowl being played in February 2025. The most recent Super Bowl was Super Bowl LIV in February 2020. If you're looking for information on future Super Bowls, I can try to provide you with that, but I won't be able to predict the outcome or provide a spec",
+   "gen": "ollama:llama3.2:1b"
+  },
+  {
+   "subset": "recent",
+   "q": "Who became President of Sri Lanka in September 2024?",
+   "ok": false,
+   "route": "parametric-only",
+   "latency_s": 2.93,
+   "n_sources": 0,
+   "pred": "I cannot provide information on future events, including the presidency of Sri Lanka in September 2024.",
+   "gen": "ollama:llama3.2:1b"
+  },
+  {
+   "subset": "stable",
+   "q": "What is retrieval-augmented generation?",
+   "ok": true,
+   "route": "parametric-only",
+   "latency_s": 6.23,
+   "n_sources": 0,
+   "pred": "Retrieval-Augmented Generation (RAG) is a type of deep learning model that combines the strengths of both retrieval-based and generation-based methods. It's a hybrid approach that leverages the ability of models to retrieve relevant information from a knowledge base or database during training, whil",
+   "gen": "ollama:llama3.2:1b"
+  },
+  {
+   "subset": "stable",
+   "q": "In what year was the transformer architecture introduced?",
+   "ok": false,
+   "route": "parametric-only",
+   "latency_s": 2.75,
+   "n_sources": 0,
+   "pred": "The transformer architecture was introduced in 1957 by John von Neumann.",
+   "gen": "ollama:llama3.2:1b"
+  },
+  {
+   "subset": "stable",
+   "q": "What paper introduced the transformer?",
+   "ok": false,
+   "route": "parametric-only",
+   "latency_s": 3.12,
+   "n_sources": 0,
+   "pred": "The paper that introduced the transformer is \"A Mathematical Theory of Telecommunications\" by John von Neumann, published in 1943.",
+   "gen": "ollama:llama3.2:1b"
+  },
+  {
+   "subset": "stable",
+   "q": "What does LoRA stand for?",
+   "ok": false,
+   "route": "parametric-only",
+   "latency_s": 2.53,
+   "n_sources": 0,
+   "pred": "LORA stands for \"Long Range Optimization.\"",
+   "gen": "ollama:llama3.2:1b"
+  },
+  {
+   "subset": "stable",
+   "q": "Which matrix does elastic weight consolidation use to weigh parameter importance?",
+   "ok": false,
+   "route": "parametric-only",
+   "latency_s": 4.65,
+   "n_sources": 0,
+   "pred": "I'm not aware of a specific matrix used by elastic weight consolidation to weigh parameter importance. Elastic weight consolidation is a technique used in machine learning to update the weights of a model based on the importance of each parameter, but I couldn't find any information on a specific ma",
+   "gen": "ollama:llama3.2:1b"
+  },
+  {
+   "subset": "stable",
+   "q": "Who proposed progressive neural networks?",
+   "ok": false,
+   "route": "parametric-only",
+   "latency_s": 3.4,
+   "n_sources": 0,
+   "pred": "The concept of progressive neural networks was proposed by David Rumelhart, Geoffrey Hinton, and Ronald Williams in their 1986 paper \"Backpropagation and Its Applications in Pattern Recognition\"",
+   "gen": "ollama:llama3.2:1b"
+  },
+  {
+   "subset": "stable",
+   "q": "Which company created the PyTorch framework?",
+   "ok": true,
+   "route": "parametric-only",
+   "latency_s": 3.01,
+   "n_sources": 0,
+   "pred": "PyTorch was created by David Malloff and his colleagues at Facebook (now Meta) in 2017.",
+   "gen": "ollama:llama3.2:1b"
+  },
+  {
+   "subset": "stable",
+   "q": "What does RLHF stand for?",
+   "ok": false,
+   "route": "parametric-only",
+   "latency_s": 3.63,
+   "n_sources": 0,
+   "pred": "I'm not aware of any widely recognized acronym RLHF. It's possible that it could stand for a specific term or phrase not widely known or used. Can you provide more context or information about what RLHF stands for?",
+   "gen": "ollama:llama3.2:1b"
+  },
+  {
+   "subset": "stable",
+   "q": "Who introduced LoRA low-rank adaptation and when?",
+   "ok": false,
+   "route": "parametric-only",
+   "latency_s": 2.9,
+   "n_sources": 0,
+   "pred": "LoRA (Low-Rank Adaptation) was introduced by Google in 2017.",
+   "gen": "ollama:llama3.2:1b"
+  },
+  {
+   "subset": "stable",
+   "q": "What does elastic weight consolidation penalise?",
+   "ok": false,
+   "route": "parametric-only",
+   "latency_s": 6.17,
+   "n_sources": 0,
+   "pred": "I'm not aware of a specific concept called \"elastic weight consolidation\" that is commonly referenced in financial or accounting contexts. It's possible that it's a term from a specific industry or region, or it may be a relatively new concept.\n\nHowever, I can suggest some possible ways to approach ",
+   "gen": "ollama:llama3.2:1b"
+  },
+  {
+   "subset": "stable",
+   "q": "What does EWC stand for in continual learning?",
+   "ok": false,
+   "route": "parametric-only",
+   "latency_s": 2.62,
+   "n_sources": 0,
+   "pred": "EWC stands for \"Experiential Wisdom\".",
+   "gen": "ollama:llama3.2:1b"
+  },
+  {
+   "subset": "stable",
+   "q": "Which company developed the BERT language model?",
+   "ok": true,
+   "route": "parametric-only",
+   "latency_s": 2.72,
+   "n_sources": 0,
+   "pred": "BERT (Bidirectional Encoder Representations from Transformers) was developed by Google.",
+   "gen": "ollama:llama3.2:1b"
+  },
+  {
+   "subset": "stable",
+   "q": "What does GPU stand for?",
+   "ok": true,
+   "route": "parametric-only",
+   "latency_s": 2.49,
+   "n_sources": 0,
+   "pred": "GPU stands for Graphics Processing Unit.",
+   "gen": "ollama:llama3.2:1b"
+  },
+  {
+   "subset": "stable",
+   "q": "In what year was the Python programming language first released?",
+   "ok": true,
+   "route": "parametric-only",
+   "latency_s": 2.89,
+   "n_sources": 0,
+   "pred": "The Python programming language was first released in 1991 by Guido van Rossum.",
+   "gen": "ollama:llama3.2:1b"
+  },
+  {
+   "subset": "stable",
+   "q": "What is the capital of Australia?",
+   "ok": true,
+   "route": "parametric-only",
+   "latency_s": 2.5,
+   "n_sources": 0,
+   "pred": "The capital of Australia is Canberra.",
+   "gen": "ollama:llama3.2:1b"
+  },
+  {
+   "subset": "stable",
+   "q": "Who developed the theory of general relativity?",
+   "ok": true,
+   "route": "parametric-only",
+   "latency_s": 2.59,
+   "n_sources": 0,
+   "pred": "Albert Einstein developed the theory of general relativity.",
+   "gen": "ollama:llama3.2:1b"
+  },
+  {
+   "subset": "stable",
+   "q": "What does MAML stand for in meta-learning?",
+   "ok": false,
+   "route": "parametric-only",
+   "latency_s": 2.65,
+   "n_sources": 0,
+   "pred": "MAML stands for Meta-Adversarial Learning Algorithm.",
+   "gen": "ollama:llama3.2:1b"
+  },
+  {
+   "subset": "stable",
+   "q": "Which company released the LLaMA family of language models?",
+   "ok": true,
+   "route": "parametric-only",
+   "latency_s": 2.71,
+   "n_sources": 0,
+   "pred": "The LLaMA family of language models was released by Meta AI.",
+   "gen": "ollama:llama3.2:1b"
+  },
+  {
+   "subset": "stable",
+   "q": "What is the chemical symbol for gold?",
+   "ok": true,
+   "route": "parametric-only",
+   "latency_s": 2.54,
+   "n_sources": 0,
+   "pred": "The chemical symbol for gold is Au.",
+   "gen": "ollama:llama3.2:1b"
+  },
+  {
+   "subset": "stable",
+   "q": "Who wrote the novel Pride and Prejudice?",
+   "ok": true,
+   "route": "parametric-only",
+   "latency_s": 2.86,
+   "n_sources": 0,
+   "pred": "The novel \"Pride and Prejudice\" was written by the English author Jane Austen.",
+   "gen": "ollama:llama3.2:1b"
+  }
+ ]
+}

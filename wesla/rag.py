@@ -12,8 +12,8 @@ SYSTEM = (
 
 
 def build_messages(query: str, contexts: list[tuple[str, str]], history: str = "",
-                   max_ctx_chars: int = 6000) -> list[dict]:
-    """contexts: list of (text, source_label)."""
+                   max_ctx_chars: int = 6000, persona: str = "") -> list[dict]:
+    """contexts: list of (text, source_label). persona: the domain profile's extra instructions."""
     lines, used = [], 0
     for i, (text, src) in enumerate(contexts, 1):
         piece = f"[{i}] ({src}) {text.strip()}"
@@ -29,6 +29,7 @@ def build_messages(query: str, contexts: list[tuple[str, str]], history: str = "
     if lines:
         user += "CONTEXT:\n" + "\n".join(lines) + f"\n\nQUESTION: {query}"
     else:
-        return [{"role":"system", "content":"Answer from general knowledge. Do not cite sources. If unsure, say so briefly."},
+        general = "Answer from general knowledge. Do not cite sources. If unsure, say so briefly."
+        return [{"role":"system", "content":(general + " " + persona).strip()},
                 {"role":"user", "content":user + f"QUESTION: {query}"}]
-    return [{"role": "system", "content": SYSTEM}, {"role": "user", "content": user}]
+    return [{"role": "system", "content": (SYSTEM + " " + persona).strip()}, {"role": "user", "content": user}]
