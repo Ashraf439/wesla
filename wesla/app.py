@@ -25,6 +25,8 @@ def launch(config_path: str | None = None, share: bool = False, port: int = 7860
     from .config import load_config
 
     cfg = load_config(config_path)
+    from .providers import apply_settings
+    apply_settings(cfg)                    # models chosen on the Settings page
     log_file = setup_logging(f"{cfg.data_dir}/logs", log_level)
 
     import gradio as gr

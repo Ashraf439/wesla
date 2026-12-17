@@ -70,9 +70,18 @@ def ollama_installed(url: str) -> set[str]:
     return names
 
 
+def forget_installed() -> None:
+    """After a model is downloaded or deleted."""
+    global _installed
+    _installed = (0.0, _installed[1])
+
+
 def quality_model(cfg) -> str | None:
     """The configured larger model, if Ollama has it; otherwise None (callers keep the default model)."""
     name = getattr(cfg, "quality_model", "")
+    from . import providers
+    if (parts := providers.split(name)):          # a cloud model chosen in Settings
+        return name if providers.get_key(parts[0]) else None
     if not name or "ollama" not in cfg.providers:
         return None
     return name if name in ollama_installed(cfg.ollama_url) else None
@@ -159,24 +168,43 @@ def repeating(text: str, times: int = 6) -> bool:
     return False
 
 
+def _openai_messages(messages: list[dict]) -> list[dict]:
+    """Ollama-style messages (pictures in "images" as base64) in the OpenAI format."""
+    out = []
+    for m in messages:
+        if not m.get("images"):
+            out.append({"role": m["role"], "content": m.get("content", "")})
+            continue
+        parts = [{"type": "text", "text": m.get("content", "")}]
+        parts += [{"type": "image_url", "image_url": {"url": "data:image/png;base64," + b64}} for b64 in m["images"]]
+        out.append({"role": m["role"], "content": parts})
+    return out
+
+
 class OpenAICompatLLM:
-    def __init__(self, name: str, base_url: str, model: str, api_key_env: str, timeout: float = 60.0):
+    def __init__(self, name: str, base_url: str, model: str, api_key_env: str, timeout: float = 60.0, key=None,
+                 headers=None):
         self.name = name
         self.base_url = base_url.rstrip("/")
         self.model = model
         self.api_key_env = api_key_env
         self.timeout = timeout
+        self._key = key                    # a function giving the key (from the credential store), or None
+        self._headers = headers or (lambda key: {"Authorization": f"Bearer {key}"})
 
-    def chat(self, messages, model=None, max_tokens=512, temperature=0.2, want_logprobs=False):
-        key = os.environ.get(self.api_key_env, "")
+    def chat(self, messages, model=None, max_tokens=512, temperature=0.2, want_logprobs=False, json_mode=False, **_ignored):
+        key = (self._key() if self._key else "") or os.environ.get(self.api_key_env, "")
         if not key:
-            raise RuntimeError(f"{self.api_key_env} not set")
+            raise RuntimeError(f"no API key for {self.name} (add one in Settings, or set {self.api_key_env})")
         emit = answer_sink.get()
-        r = requests.post(f"{self.base_url}/chat/completions", timeout=self.timeout,
-                          headers={"Authorization": f"Bearer {key}"},
-                          json={"model": model or self.model, "messages": messages,
-                                "max_tokens": max_tokens, "temperature": temperature, "stream":bool(emit)}, stream=bool(emit))
-        r.raise_for_status()
+        body = {"model": model or self.model, "messages": _openai_messages(messages),
+                "max_tokens": max_tokens, "temperature": temperature, "stream": bool(emit)}
+        if json_mode:
+            body["response_format"] = {"type": "json_object"}
+        r = requests.post(f"{self.base_url}/chat/completions", timeout=max(self.timeout, 120),
+                          headers=self._headers(key), json=body, stream=bool(emit))
+        if r.status_code >= 400:
+            raise RuntimeError(f"{self.name} HTTP {r.status_code}: {r.text[:240]}")
         if emit:
             parts = []
             with r:
@@ -234,8 +262,40 @@ class LLMChain:
     def primary(self) -> LLM:
         return self.providers[0]
 
+    def cloud(self, provider: str) -> "OpenAICompatLLM":
+        from . import providers
+        spec = providers.CLOUD[provider]
+        return OpenAICompatLLM(provider, spec["base"], "", spec["env"], self.primary_timeout(),
+                               key=lambda: providers.get_key(provider), headers=lambda k: providers._headers(provider, k))
+
+    def primary_timeout(self) -> float:
+        return getattr(self.primary, "timeout", 60.0)
+
+    def local(self):
+        return next((p for p in self.providers if p.name == "ollama"), self.primary)
+
+    def route(self, messages, model=None, **kw) -> Generation:
+        """One model, as asked: a cloud model ("cloud:openai:gpt-4o-mini") from its provider, else the local
+        Ollama model. If the cloud model fails, the local model answers instead."""
+        from . import providers
+        if (parts := providers.split(model or "")):
+            try:
+                return self.cloud(parts[0]).chat(messages, model=parts[1], **kw)
+            except Stopped:
+                raise
+            except Exception as exc:
+                log.warning("cloud model %s failed, answering locally: %s", model, exc)
+                if emit := answer_sink.get():
+                    emit({"reset": True})
+                self.last_errors = [f"{model}: {exc!s:.200}"]
+                model = None
+        return self.local().chat(messages, model=model, **kw)
+
     def chat(self, messages, model=None, **kw) -> Generation:
         self.last_errors = []
+        from . import providers
+        if providers.split(model or ""):
+            return self.route(messages, model, **kw)
         if model in self.pnn_models:
             from .pnn_runtime import generate
             return generate(*self.pnn_models[model], messages, model, **kw)
@@ -259,11 +319,13 @@ def make_llm(cfg) -> LLMChain:
         if name == "ollama":
             out.append(OllamaLLM(cfg.ollama_url, cfg.ollama_model, cfg.timeout_s))
         elif name == "groq":
+            from . import providers
             out.append(OpenAICompatLLM("groq", "https://api.groq.com/openai/v1", cfg.groq_model,
-                                       "GROQ_API_KEY", cfg.timeout_s))
+                                       "GROQ_API_KEY", cfg.timeout_s, key=lambda: providers.get_key("groq")))
         elif name == "openrouter":
-            out.append(OpenAICompatLLM("openrouter", "https://openrouter.ai/api/v1",
-                                       cfg.openrouter_model, "OPENROUTER_API_KEY", cfg.timeout_s))
+            from . import providers
+            out.append(OpenAICompatLLM("openrouter", "https://openrouter.ai/api/v1", cfg.openrouter_model,
+                                       "OPENROUTER_API_KEY", cfg.timeout_s, key=lambda: providers.get_key("openrouter")))
         elif name == "echo":
             out.append(EchoLLM())
     return LLMChain(out)

@@ -40,9 +40,14 @@ let current = chats[0] || fresh(), busy = false;
 const canSpeak = Boolean(window.speechSynthesis && window.SpeechSynthesisUtterance);
 const mic = $("microphone"), draft = $("question"), spokenReplies = $("spoken-replies");
 let listening = null, speaking = null, playbackControl = null;
-icon(mic, "Dictate message", "microphone");
+icon(mic, "Dictate message (Ctrl+M)", "microphone");
 spokenReplies.disabled = !canSpeak;
 spokenReplies.checked = false;
+$("spell-setting").checked = localStorage.getItem("wesla.spelling") !== "off";
+$("spell-setting").onchange = e => {
+  try { localStorage.setItem("wesla.spelling", e.target.checked ? "on" : "off"); } catch {}
+  notice(e.target.checked ? "WESLA corrects clear typos as you type and dictate." : "Spelling correction is off.");
+};
 spokenReplies.onchange = () => {
   if (!spokenReplies.checked) stopSpeaking();
 
@@ -79,28 +84,238 @@ function readReply(message, control) {
   window.speechSynthesis.speak(utterance);
 }
 
-// Dictation: record the microphone in the page, then Whisper turns it into text on this computer
-// (/api/transcribe). It does not depend on the browser's online speech service, so it works in any
-// browser and offline.
+// ---------- dictation ----------
+// Live: the page sends the microphone to WESLA every half second (16 kHz samples) and the words appear as
+// they are spoken: Whisper on this computer writes them (/api/speech), a fast model while you speak and an
+// accurate one once you pause. Without AudioWorklet, or a WESLA without faster-whisper, a clip is recorded
+// and sent when you finish (/api/transcribe).
 let transcribing = false;
 const MAX_RECORDING_S = 120;
+const KEEP_KEY = "wesla.spelling.keep", SPELL_KEY = "wesla.spelling";
+const keptWords = () => { try { return JSON.parse(localStorage.getItem(KEEP_KEY) || "[]"); } catch { return []; } };
+function keepWord(word) {
+  const list = [...new Set([...keptWords(), word.toLowerCase()])].slice(-400);
+  try { localStorage.setItem(KEEP_KEY, JSON.stringify(list)); } catch {}
+}
+const spellingOn = () => localStorage.getItem(SPELL_KEY) !== "off";
+const layer = $("dictation");
+const WORKLET = "class Tap extends AudioWorkletProcessor{process(i){const c=i[0]&&i[0][0];if(c)this.port.postMessage(c.slice(0));return true}}registerProcessor('wesla-tap',Tap);";
 
 function endDictation(abort = true) {
   if (!listening) return;
   const session = listening;
   if (abort) session.discard = true;
-  if (session.recorder.state !== "inactive") session.recorder.stop();
+  if (session.kind === "live") finishLive(session);
+  else if (session.recorder.state !== "inactive") session.recorder.stop();
   else finishRecording(session);
 }
 
 function micIdle() {
   draft.readOnly = false;
-  mic.classList.remove("recording", "transcribing");
-  icon(mic, "Dictate message", "microphone");
+  mic.classList.remove("recording", "transcribing", "live");
+  mic.style.removeProperty("--level");
+  icon(mic, "Dictate message (Ctrl+M)", "microphone");
   mic.setAttribute("aria-pressed", "false");
   mic.disabled = busy;
 }
 
+function micError(error) {
+  const messages = {
+    NotAllowedError: "Microphone access is blocked. Click the lock or camera icon in the address bar, allow the microphone for this site, then try again.",
+    NotFoundError: "No microphone was found. Connect one, or check Windows Settings > System > Sound > Input.",
+    NotReadableError: "Another app is using the microphone. Close it and try again.",
+  };
+  notice(messages[error.name] || "Could not start the microphone: " + error.message);
+}
+
+async function startDictation() {
+  if (!navigator.mediaDevices?.getUserMedia) {
+    notice("This browser can't record audio. Use a current Chrome, Edge or Firefox.");
+    return;
+  }
+  stopSpeaking();
+  let stream;
+  try {
+    // the browser's own noise suppression and automatic gain help soft voices; WESLA raises the level again
+    stream = await navigator.mediaDevices.getUserMedia({audio: {channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true}});
+  } catch (error) { micError(error); return; }
+  if (window.AudioWorkletNode && await startLive(stream)) return;
+  if (typeof MediaRecorder === "undefined") { stream.getTracks().forEach(t => t.stop()); notice("This browser can't record audio. Use a current Chrome, Edge or Firefox."); return; }
+  startRecording(stream);
+}
+
+// ---- live ----
+function downsampler(rate) {
+  // average each 1/16000 s of samples: a simple low-pass, so 48 kHz speech doesn't alias
+  const step = rate / 16000;
+  let carry = new Float32Array(0), pos = 0;
+  return input => {
+    const data = new Float32Array(carry.length + input.length);
+    data.set(carry); data.set(input, carry.length);
+    const out = [];
+    while (pos + step <= data.length) {
+      const from = Math.floor(pos), to = Math.max(from + 1, Math.floor(pos + step));
+      let sum = 0;
+      for (let k = from; k < to; k++) sum += data[k];
+      out.push(sum / (to - from));
+      pos += step;
+    }
+    const used = Math.floor(pos);
+    carry = data.slice(used);
+    pos -= used;
+    return out;
+  };
+}
+
+async function startLive(stream) {
+  let started;
+  try { started = await (await api("speech/start", {})).json(); }
+  catch { return false; }                         // WESLA can't do live dictation: record a clip instead
+  let audio;
+  try {
+    audio = new AudioContext();
+    await audio.audioWorklet.addModule(URL.createObjectURL(new Blob([WORKLET], {type: "application/javascript"})));
+  } catch { audio?.close(); return false; }
+  const source = audio.createMediaStreamSource(stream);
+  const tap = new AudioWorkletNode(audio, "wesla-tap");
+  const silent = audio.createGain();
+  silent.gain.value = 0;                          // the graph must reach the speakers to run, but stays silent
+  source.connect(tap).connect(silent).connect(audio.destination);
+  const session = {kind: "live", id: started.id, stream, audio, pending: [], pendingSize: 0, sending: null,
+    start: performance.now(), prefix: draft.value, loudest: 0, level: 0, nodes: [], view: {phrases: [], interim: ""}};
+  const down = downsampler(audio.sampleRate);
+  tap.port.onmessage = event => {
+    const samples = down(event.data);
+    if (!samples.length) return;
+    let sum = 0;
+    for (const v of samples) { sum += v * v; if (Math.abs(v) > session.loudest) session.loudest = Math.abs(v); }
+    session.level = session.level * 0.7 + Math.sqrt(sum / samples.length) * 0.3;
+    session.pending.push(samples);
+    session.pendingSize += samples.length;
+  };
+  listening = session;
+  draft.readOnly = true;
+  $("composer").classList.add("dictating");
+  layer.replaceChildren();
+  renderDictation(session);
+  mic.classList.add("recording", "live");
+  icon(mic, "Finish dictation (Enter or Ctrl+M)", "stop");
+  mic.setAttribute("aria-pressed", "true");
+  session.timer = setInterval(() => {
+    mic.style.setProperty("--level", Math.min(1, session.level * 14).toFixed(3));
+    sendAudio(session);
+    const seconds = Math.floor((performance.now() - session.start) / 1000);
+    if (seconds >= 2 && session.loudest < 0.001)
+      notice("No sound is reaching WESLA: this microphone is blocked or muted. The Claude app's browser pane blocks microphones, so open http://127.0.0.1:7860 in Chrome or Edge to dictate.");
+    else if (!session.view.phrases.length && !session.view.interim)
+      notice("Listening… speak now. Enter or Ctrl+M to finish, Esc to cancel.");
+    else notice("Listening… Enter or Ctrl+M to finish, Esc to cancel.");
+  }, 120);
+  return true;
+}
+
+function takePending(session) {
+  const pcm = new Int16Array(session.pendingSize);
+  let at = 0;
+  for (const part of session.pending) for (const v of part) pcm[at++] = Math.max(-1, Math.min(1, v)) * 32767;
+  session.pending = []; session.pendingSize = 0;
+  return pcm;
+}
+
+function sendAudio(session, force = false) {
+  if (session.sending) return session.sending;
+  if (!force && (session.pendingSize < 16000 * 0.45 || performance.now() - (session.sentAt || 0) < 400)) return null;
+  if (!session.pendingSize) return null;
+  const pcm = takePending(session);
+  session.sentAt = performance.now();
+  const headers = {"Content-Type": "application/octet-stream", "X-Wesla-Keep": keptWords().join(",")};
+  if (!spellingOn()) headers["X-Wesla-Spelling"] = "off";
+  session.sending = fetch("/api/speech/" + session.id + "/audio", {method: "POST", headers, body: pcm.buffer})
+    .then(async r => {
+      const data = await r.json().catch(() => ({}));
+      if (!r.ok) throw Error(typeof data.detail === "string" ? data.detail : "Dictation failed (" + r.status + ").");
+      if (listening === session && !session.ending) { session.view = data; renderDictation(session); }
+    })
+    .catch(error => { if (listening === session) { notice(error.message); endDictation(true); } })
+    .finally(() => { session.sending = null; });
+  return session.sending;
+}
+
+// The words over the message box: each new word fades in from a blur, words still being heard are lighter,
+// and a word changes in place when the accurate model writes the phrase again.
+function renderDictation(session, finalText) {
+  const words = [];
+  const phrases = finalText != null ? [finalText] : session.view.phrases || [];
+  for (const w of phrases.join(" ").split(/\s+/)) if (w) words.push({w, final: true});
+  if (finalText == null) for (const w of (session.view.interim || "").split(/\s+/)) if (w) words.push({w, final: false});
+  const fixed = new Set((session.view.changes || []).map(c => c.to));
+  if (!session.prefixNode) {
+    session.prefixNode = make("span", session.prefix + (session.prefix && !/\s$/.test(session.prefix) ? " " : ""), "dictation-prefix");
+    session.caret = make("span", null, "dictation-caret");
+    layer.replaceChildren(session.prefixNode, session.caret);
+  }
+  let fresh = 0;
+  words.forEach((item, i) => {
+    const old = session.nodes[i];
+    if (old && old.textContent === item.w) { old.classList.toggle("heard", !item.final); return; }
+    const node = make("span", item.w, "dictation-word" + (item.final ? "" : " heard") + (item.final && fixed.has(item.w) ? " fixed" : ""));
+    node.style.animationDelay = Math.min(fresh++ * 45, 360) + "ms";
+    if (old) old.replaceWith(node); else layer.insertBefore(node, session.caret);
+    session.nodes[i] = node;
+  });
+  for (const extra of session.nodes.splice(words.length)) extra.remove();
+  const text = words.map(x => x.w).join(" ");
+  draft.value = session.prefix + (session.prefix && text && !/\s$/.test(session.prefix) ? " " : "") + text;
+  growComposer();
+  layer.scrollTop = layer.scrollHeight;
+}
+
+async function finishLive(session) {
+  if (session.ending) return;
+  session.ending = true;
+  clearInterval(session.timer);
+  session.stream.getTracks().forEach(track => track.stop());
+  session.audio.close();
+  if (session.discard) {
+    listening = null;
+    api("speech/" + session.id + "/cancel", {}).catch(() => {});
+    draft.value = session.prefix;
+    leaveDictation(); micIdle(); notice(""); growComposer();
+    return;
+  }
+  transcribing = true;
+  mic.classList.remove("recording"); mic.classList.add("transcribing");
+  mic.disabled = true;
+  notice("Writing the last words…");
+  try {
+    await session.sending;
+    if (session.pendingSize) { session.ending = false; await sendAudio(session, true); session.ending = true; }
+    const r = await api("speech/" + session.id + "/finish", {keep: spellingOn() ? keptWords() : ["*"]});
+    const view = await r.json();
+    session.view = view;
+    renderDictation(session, view.text || "");
+    notice((view.changes || []).length ? "Spelling corrected: " + view.changes.slice(-3).map(c => c.from + " → " + c.to).join(", ") : "");
+  } catch (error) {
+    notice(error.message);
+  } finally {
+    listening = null;
+    transcribing = false;
+    leaveDictation();
+    micIdle();
+    draft.focus();
+    draft.setSelectionRange(draft.value.length, draft.value.length);
+  }
+}
+
+function leaveDictation() {
+  const composer = $("composer");
+  if (!composer.classList.contains("dictating")) return;
+  composer.classList.add("dictation-done");
+  composer.classList.remove("dictating");
+  setTimeout(() => { composer.classList.remove("dictation-done"); if (!listening) layer.replaceChildren(); }, 350);
+}
+
+// ---- a recorded clip ----
 async function finishRecording(session) {
   if (listening !== session) return;
   listening = null;
@@ -138,28 +353,10 @@ async function finishRecording(session) {
   }
 }
 
-async function startDictation() {
-  if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === "undefined") {
-    notice("This browser can't record audio. Use a current Chrome, Edge or Firefox.");
-    return;
-  }
-  stopSpeaking();
-  let stream;
-  try {
-    stream = await navigator.mediaDevices.getUserMedia({audio: {echoCancellation: true, noiseSuppression: true, autoGainControl: true}});
-  } catch (error) {
-    const messages = {
-      NotAllowedError: "Microphone access is blocked. Click the lock or camera icon in the address bar, allow the microphone for this site, then try again.",
-      NotFoundError: "No microphone was found. Connect one, or check Windows Settings > System > Sound > Input.",
-      NotReadableError: "Another app is using the microphone. Close it and try again.",
-    };
-    notice(messages[error.name] || "Could not start the microphone: " + error.message);
-    return;
-  }
+function startRecording(stream) {
   const type = ["audio/webm;codecs=opus", "audio/webm", "audio/ogg;codecs=opus", "audio/mp4"].find(t => MediaRecorder.isTypeSupported(t));
   const recorder = new MediaRecorder(stream, type ? {mimeType: type} : undefined);
-  const session = {recorder, stream, chunks: [], start: performance.now(), prefix: draft.value, loudest: 0};
-  // Watch the input level, so a blocked or muted microphone is reported while recording, not after.
+  const session = {kind: "clip", recorder, stream, chunks: [], start: performance.now(), prefix: draft.value, loudest: 0};
   try {
     const audio = new AudioContext();
     const analyser = audio.createAnalyser();
@@ -174,7 +371,7 @@ async function startDictation() {
   listening = session;
   draft.readOnly = true;
   mic.classList.add("recording");
-  icon(mic, "Finish dictation", "stop");
+  icon(mic, "Finish dictation (Enter or Ctrl+M)", "stop");
   mic.setAttribute("aria-pressed", "true");
   const tick = () => {
     const seconds = Math.floor((performance.now() - session.start) / 1000);
@@ -189,17 +386,89 @@ async function startDictation() {
   session.timer = setInterval(tick, 500);
 }
 
-mic.onclick = () => {
+function toggleDictation() {
   if (transcribing) return;
   if (listening) { endDictation(false); return; }
   if (busy) return;
+  if (location.hash && location.hash !== "#chat") location.hash = "chat";
   startDictation();
-};
+}
+mic.onclick = toggleDictation;
 document.addEventListener("keydown", event => {
   if (!listening) return;
   if (event.key === "Enter") { event.preventDefault(); event.stopImmediatePropagation(); endDictation(false); }
   if (event.key === "Escape") { event.preventDefault(); event.stopImmediatePropagation(); endDictation(true); }
 }, true);
+
+// ---------- spelling while typing ----------
+// When a word is finished (space or punctuation), WESLA checks it on this computer and fixes a clear typo.
+// Backspace right after a fix, or Undo on the note, puts the word back, and WESLA leaves it alone from then on.
+let lastFix = null, fixing = false;
+const spellChip = $("spell-chip");
+function showFix(from, to) {
+  spellChip.replaceChildren(make("span", from, "spell-from"), make("span", " → "), make("strong", to),
+    button("Undo", undoFix, "spell-undo"));
+  spellChip.hidden = false;
+  spellChip.classList.remove("show"); void spellChip.offsetWidth; spellChip.classList.add("show");
+  clearTimeout(showFix.timer);
+  showFix.timer = setTimeout(() => { spellChip.hidden = true; }, 4500);
+}
+function replaceRange(start, end, text) {
+  const caret = draft.selectionStart;
+  fixing = true;
+  draft.focus();
+  draft.setSelectionRange(start, end);
+  if (!document.execCommand("insertText", false, text)) draft.setRangeText(text);   // execCommand keeps Ctrl+Z working
+  fixing = false;
+  const moved = caret >= end ? caret + text.length - (end - start) : caret;
+  draft.setSelectionRange(moved, moved);
+  growComposer();
+}
+function undoFix() {
+  if (!lastFix) return;
+  const {start, word, fix} = lastFix;
+  if (draft.value.slice(start, start + fix.length) === fix) replaceRange(start, start + fix.length, word);
+  keepWord(word);
+  lastFix = null;
+  spellChip.hidden = true;
+  notice("Kept “" + word + "”. WESLA won't change it again.");
+}
+function looksLikeCode(text) {
+  const line = text.slice(text.lastIndexOf("\n") + 1);
+  return /```/.test(text) || /[{};=<>$#@]|\w\.\w|\w\(|https?:|\\|\/\w/.test(line);
+}
+async function checkWord(start, word, previous, sentenceStart) {
+  try {
+    const r = await (await api("spell", {word, previous, sentence_start: sentenceStart, keep: keptWords()})).json();
+    const fix = r.suggestion;
+    if (!fix || fix === word || listening || draft.value.slice(start, start + word.length) !== word) return;
+    if (/[A-Za-z']/.test(draft.value[start + word.length] || "")) return;        // the word has changed since
+    replaceRange(start, start + word.length, fix);
+    lastFix = {start, word, fix, end: start + fix.length + 1};
+    showFix(word, fix);
+  } catch {}
+}
+draft.addEventListener("input", event => {
+  if (fixing) return;
+  // one key, or a few words at once from voice typing or a phone keyboard; not a paste
+  if (event.inputType !== "insertText" || !/[\s.,!?;:)]$/.test(event.data || "") || (event.data || "").length > 40) { if (event.inputType !== "deleteContentBackward") lastFix = null; return; }
+  lastFix = null;
+  if (!spellingOn() || listening) return;
+  const end = draft.selectionStart - 1;
+  const before = draft.value.slice(0, end);
+  const m = /(^|[^A-Za-z'’\-_/.@#\d])([A-Za-z][a-z']{2,})$/.exec(before);
+  if (!m || looksLikeCode(before)) return;
+  const word = m[2], start = end - word.length;
+  const prev = /([A-Za-z']+)[^A-Za-z']*$/.exec(before.slice(0, start));
+  checkWord(start, word, prev ? prev[1] : "", /(^|[.!?]\s+|\n\s*)$/.test(before.slice(0, start)));
+});
+draft.addEventListener("keydown", event => {
+  // Backspace straight after a fix undoes it, like a phone keyboard
+  if (event.key === "Backspace" && lastFix && draft.selectionStart === draft.selectionEnd && draft.selectionStart === lastFix.end) {
+    event.preventDefault();
+    undoFix();
+  }
+});
 
 function stopVoice() { endDictation(); stopSpeaking(); }
 window.addEventListener("pagehide", stopVoice);
@@ -985,7 +1254,7 @@ $("memory-next").onclick = () => { memoryOffset += 20; loadMemory(); };
 
 function showPage() {
   const page = location.hash.slice(1);
-  const pages = ["settings", "artifacts", "memory"];
+  const pages = ["settings", "artifacts", "memory", "setup"];
   document.body.classList.toggle("settings-open", pages.includes(page));
   for (const name of pages) $(name).hidden = name !== page;
   document.title = pages.includes(page) ? $(page+"-heading").textContent + " · WESLA" : "Wesla · Chat";
@@ -993,6 +1262,7 @@ function showPage() {
   if (pages.includes(page)) { stopVoice(); closeSideChat(); $(page+"-heading").focus(); }
   if (page === "artifacts") loadArtifacts();
   if (page === "memory") { memoryOffset = 0; loadMemory(); }
+  if (page === "settings" || page === "setup") window.weslaSetup?.show(page);
 }
 addEventListener("hashchange", showPage);
 showPage();
@@ -1237,11 +1507,18 @@ function openPicker(open) {
   $("models").hidden = !open;
   $("model").setAttribute("aria-expanded",String(open));
 }
+// a cloud model is "cloud:<provider>:<model>"; show it as "<model> · <provider>"
+const CLOUD_NAMES = {openai:"OpenAI", anthropic:"Anthropic", gemini:"Gemini", groq:"Groq", openrouter:"OpenRouter",
+  mistral:"Mistral", deepseek:"DeepSeek", xai:"xAI", together:"Together"};
+function modelLabel(name) {
+  const m = /^cloud:([^:]+):(.+)$/.exec(name || "");
+  return m ? m[2] + " · " + (CLOUD_NAMES[m[1]] || m[1]) : name;
+}
 function renderPicker() {
-  icon($("model"),"Select model · "+(current.model||"Auto"),"picker");
+  icon($("model"),"Select model · "+(current.model ? modelLabel(current.model) : "Auto"),"picker");
   $("models").replaceChildren(...["",...installedModels].map(name=>{
     const selected = name === (current.model||"");
-    const choice = button(name||"Auto · WESLA",()=>{
+    const choice = button(name ? modelLabel(name) : "Auto · WESLA",()=>{
       current.model=name;
       if(current.messages.length)save();
       renderPicker();openPicker(false);$("model").focus();
@@ -1304,7 +1581,7 @@ async function refreshModels() {
       renderPicker();
     }
   } catch {
-    notice("Could not load the Ollama models. Reopen the picker to try again.");
+    notice("Could not load the models. Reopen the picker to try again.");
   } finally {
     loadingModels = false;
   }
@@ -1319,6 +1596,7 @@ const SHORTCUTS = [
   ["Focus the message box", ["/"]],
   ["Copy the last answer", ["Ctrl","Shift","C"]],
   ["Show or hide the sidebar", ["Ctrl","B"]],
+  ["Dictate a message: start or finish", ["Ctrl","M"]],
   ["Memory & training", ["Ctrl","Shift","M"]],
   ["Settings", ["Ctrl",","]],
   ["Stop the answer, or close a pop-up", ["Esc"]],
@@ -1357,6 +1635,7 @@ document.addEventListener("keydown", e => {
   if (mod && !e.shiftKey && key === "b") return run(() => $("toggle").click());
   if (mod && e.shiftKey && key === "c") return run(copyLastAnswer);
   if (mod && e.shiftKey && key === "m") return run(() => { location.hash = "memory"; });
+  if (mod && !e.shiftKey && !e.altKey && key === "m") return run(toggleDictation);
   if (mod && key === ",") return run(() => { location.hash = "settings"; });
   if (mod && key === "/") return run(() => $("dialog").open ? $("dialog").close() : showShortcuts());
   if (!typing && !mod && !e.altKey && key === "/") return run(() => {

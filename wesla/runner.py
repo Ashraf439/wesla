@@ -360,6 +360,17 @@ class Live:
                     stopped=self.stopped, seconds=self.seconds())
 
 
+def merged(chunks: list[list[str]]) -> list[list[str]]:
+    """Back-to-back pieces of the same stream as one (a program's output can arrive in several reads)."""
+    out: list[list[str]] = []
+    for stream, text in chunks:
+        if out and out[-1][0] == stream and stream != "in":
+            out[-1][1] += text
+        else:
+            out.append([stream, text])
+    return out
+
+
 def language_of(name: str, hint: str = "") -> str:
     hint = ALIASES.get(hint.lower(), hint.lower())
     ext = Path(name).suffix.lower()
@@ -896,7 +907,7 @@ class CodeRunner:
                 result = session.result()
                 result["seconds"] += build_seconds
                 session.final = self._finish(base, session.folder, before, result, language)
-                session.final["transcript"] = session.status(0)["chunks"]
+                session.final["transcript"] = merged(session.status(0)["chunks"])
             status = session.status(since)
             status["running"] = False
             status["result"] = session.final

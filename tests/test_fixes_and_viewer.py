@@ -113,7 +113,9 @@ def test_a_program_that_asks_for_input_runs_live(runner):
     first = runner.run([{"name": "main.py", "content": code}], live=True)
     assert first["mode"] == "live" and first["chunks"] == [["out", "Your name: "]]
     runner.live_input(first["run_id"], "Asha")
-    time.sleep(0.3)
+    end = time.time() + 10                     # wait for the next question, however busy the computer is
+    while "Age: " not in "".join(t for _, t in runner.live_status(first["run_id"])["chunks"]) and time.time() < end:
+        time.sleep(0.05)
     runner.live_input(first["run_id"], "20")
     result = _wait(runner, first["run_id"])["result"]
     assert result["exit_code"] == 0 and "Hi Asha, next year 21" in result["stdout"]

@@ -424,7 +424,12 @@ class WESLA:
                     {"url": vc.chunk.url, "auth": round(vc.authority, 2), "cons": round(vc.consensus, 2),
                      "rec": round(vc.recency, 2), "contra": round(vc.contradiction, 2),
                      "support": vc.supporting_domains, "blocked": vc.blocked} for vc in verified]
-            msgs = build_messages(query, ctx, history, persona=persona_for(dom, query))
+            from .skills import answer_guide
+            guide, used_skills = answer_guide(query)
+            msgs = build_messages(query, ctx, history, persona=(persona_for(dom, query) + "\n\n" + guide).strip())
+            if used_skills:
+                log.info("skills: %s", ", ".join(used_skills))
+                debug["skills"] = used_skills
             token_limit = self.cfg.llm.max_tokens
             if re.fullmatch(r".*?who is (?:the )?(?:current )?(?:prime ?minister|president) of [\w -]+[?.!]?", query, re.I):
                 msgs[0] = {**msgs[0], "content":msgs[0]["content"] + " Give the name in one sentence with a source citation. Say if the evidence is insufficient."}

@@ -19,7 +19,7 @@ from pathlib import Path
 class LLMConfig:
     # Ordered list of providers to try: "ollama", "groq", "openrouter", "echo"
     providers: list[str] = field(default_factory=lambda: ["ollama", "groq"])
-    ollama_url: str = "http://localhost:11434"
+    ollama_url: str = "http://127.0.0.1:11434"
     ollama_vision_model: str = "qwen3-vl:2b-instruct"
     ollama_model: str = "llama3.2:1b"
     # larger model for answers where accuracy matters more than speed (used only when installed)

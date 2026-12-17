@@ -1,5 +1,8 @@
 """Command line entry point.
 
+  wesla                                # start WESLA and open it in the browser (same as: wesla ui)
+  wesla update                         # install the newest WESLA from GitHub
+  wesla where                          # show the folder with WESLA's settings and data
   python -m wesla ask "What did Meta release this week?"
   python -m wesla chat                 # interactive, with +/- feedback
   python -m wesla ui                   # Gradio app
@@ -32,15 +35,69 @@ def _print_answer(ans) -> None:
     print(f"  answer id: {ans.debug['answer_id']}")
 
 
+REPO_ZIP = "https://github.com/Ashraf439/wesla/archive/refs/heads/main.zip"
+
+
+def _already_running(port: int) -> bool:
+    import urllib.request
+    try:
+        with urllib.request.urlopen(f"http://127.0.0.1:{port}/api/models", timeout=2) as r:
+            return r.status == 200
+    except Exception:
+        return False
+
+
+def _open_browser(port: int, wait: bool = True) -> None:
+    """Open WESLA's page once the server answers (loading the models takes a little while)."""
+    import threading
+    import time
+    import webbrowser
+
+    def go():
+        for _ in range(240 if wait else 1):
+            if _already_running(port):
+                break
+            time.sleep(0.5)
+        url = f"http://127.0.0.1:{port}/"
+        print(f"WESLA is running: {url}  (press Ctrl+C here to stop it)")
+        webbrowser.open(url)
+    threading.Thread(target=go, daemon=True).start() if wait else go()
+
+
+def _start_ollama(url: str) -> None:
+    """Ollama runs the models: start it in the background when it is installed but not running."""
+    import threading
+    from .setup_jobs import ollama_exe, ollama_status, start_ollama
+
+    def go():
+        if not ollama_status(url)["running"] and ollama_exe():
+            print("Starting Ollama ...")
+            start_ollama(url)
+    threading.Thread(target=go, daemon=True).start()
+
+
+def _update() -> int:
+    import subprocess
+    from pathlib import Path
+    uv = Path(sys.executable).with_name("uv.exe" if sys.platform == "win32" else "uv")
+    command = ([str(uv), "pip", "install", "--python", sys.executable, "--upgrade", REPO_ZIP] if uv.exists() else
+               [sys.executable, "-m", "pip", "install", "--upgrade", REPO_ZIP])
+    print("Updating WESLA from GitHub ...")
+    return subprocess.call(command)
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(prog="wesla", description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--config", default=None)
     ap.add_argument("--log-level", default=None, help="console level: DEBUG, INFO (default), WARNING")
-    sub = ap.add_subparsers(dest="cmd", required=True)
+    ap.add_argument("--port", type=int, default=7860, help="web page port for the ui (default 7860)")
+    ap.add_argument("--no-browser", action="store_true", help="don't open the browser")
+    sub = ap.add_subparsers(dest="cmd")
     p = sub.add_parser("ask"); p.add_argument("question", nargs="+")
     sub.add_parser("chat")
-    p = sub.add_parser("ui"); p.add_argument("--share", action="store_true"); p.add_argument("--port", type=int, default=7860)
+    p = sub.add_parser("ui"); p.add_argument("--share", action="store_true"); p.add_argument("--port", type=int, default=argparse.SUPPRESS)
+    sub.add_parser("update"); sub.add_parser("where")
     sub.add_parser("stats")
     p = sub.add_parser("recheck-queue"); p.add_argument("--dry-run", action="store_true")
     sub.add_parser("push-queue")
@@ -50,6 +107,23 @@ def main(argv=None) -> int:
     p = sub.add_parser("doctor"); p.add_argument("--quick", action="store_true", help="skip network checks")
     p = sub.add_parser("logs"); p.add_argument("-n", type=int, default=80)
     args = ap.parse_args(argv)
+    args.cmd = args.cmd or "ui"
+
+    import os
+    from .home import prepare
+    home = prepare()
+    if not args.config:
+        os.chdir(home)                    # config.toml and data/ are relative to WESLA's folder
+    if args.cmd == "where":
+        print(home)
+        return 0
+    if args.cmd == "update":
+        return _update()
+    if args.cmd == "ui" and _already_running(args.port):
+        print(f"WESLA is already running: http://127.0.0.1:{args.port}")
+        if not args.no_browser:
+            _open_browser(args.port, wait=False)
+        return 0
 
     from .config import load_config
     from .log import get_logger, setup_logging
@@ -79,7 +153,11 @@ def main(argv=None) -> int:
     if args.cmd == "ui":
         from .app import launch
 
-        launch(args.config, share=args.share, port=args.port, log_level=args.log_level)
+        print(f"Starting WESLA (folder: {home}) ...")
+        _start_ollama(cfg.llm.ollama_url)
+        if not args.no_browser:
+            _open_browser(args.port)
+        launch(args.config, share=getattr(args, "share", False), port=args.port, log_level=args.log_level)
         return 0
 
     from .agent import WESLA

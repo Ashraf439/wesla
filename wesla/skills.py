@@ -26,7 +26,8 @@ from pathlib import Path
 
 log = logging.getLogger(__name__)
 
-ROOT = Path(__file__).resolve().parent.parent / "data" / "skills"
+from .home import data_dir as _home_data
+ROOT = _home_data() / "skills"     # downloaded from Settings (setup_jobs.install_skills)
 # skills about tools WESLA doesn't have (paid services, Claude's own API, chat apps) are never picked
 SKIP = re.compile(r"claude-api|slack|academy|discernment|cloudflare|shopify|wordpress|vercel|stripe|"
                   r"supabase|aws|azure|gcp|firebase|hubspot|xero|notion|linear|jira|elevenlabs|"
@@ -50,7 +51,8 @@ POOLS = {
     "slides": {"ppt-master", "frontend-slides", "slides", "pptx", "theme-factory"},
 }
 GENERIC = set("page website site web html css js javascript app application landing dashboard ui ux design "
-              "simple modern beautiful responsive project code build template shop store online".split())
+              "simple modern beautiful responsive project code build template shop store online "
+              "best practice practices pattern patterns guideline guidelines good clean".split())
 SYNONYMS = {"coffee": "cafe", "café": "cafe", "photographer": "photography", "hospital": "clinic medical",
             "doctor": "clinic medical", "dentist": "dental clinic", "gym": "fitness", "school": "education",
             "college": "education university", "shop": "e-commerce", "store": "e-commerce", "clothing": "fashion e-commerce", "clothes": "fashion e-commerce", "blog": "blog",
@@ -121,6 +123,12 @@ def _tokens(text: str) -> list[str]:
     return [w for w in re.findall(r"[a-z][a-z0-9+#.-]{1,}", text.lower()) if w not in STOP]
 
 
+def builtin() -> set[str]:
+    """The 9 repositories WESLA comes with; any other one was added by the user."""
+    from .setup_jobs import SKILL_REPOS
+    return set(SKILL_REPOS)
+
+
 @lru_cache(maxsize=1)
 def library() -> list[Skill]:
     skills = []
@@ -133,7 +141,9 @@ def library() -> list[Skill]:
         name = (re.search(r"^name:\s*['\"]?(.+?)['\"]?\s*$", head, re.M) or [None, path.parent.name])[1].strip()
         desc = (re.search(r"^description:\s*['\"]?(.+?)['\"]?\s*$", head, re.M) or [None, ""])[1].strip()
         repo = path.relative_to(ROOT).parts[0].replace("_", "/", 1)
-        if SKIP.search(name) or SKIP.search(path.as_posix().split("/skills/")[-1]):
+        if repo.endswith(".new"):
+            continue                                                    # a download still being unpacked
+        if repo in builtin() and (SKIP.search(name) or SKIP.search(path.as_posix().split("/skills/")[-1])):
             continue
         if any(s.name == name and s.description == desc for s in skills):
             continue                                                    # same skill shipped twice in one repo
@@ -147,7 +157,9 @@ def library() -> list[Skill]:
 
 def match(text: str, limit: int = 2, minimum: float = 6.0, pool: str = "code") -> list[Skill]:
     """The skills whose name and description best fit the request (tf-idf over the words they share)."""
-    skills = [s for s in library() if s.name in POOLS.get(pool, ())] if pool else library()
+    # the user's own skills (from repositories they added) are always candidates
+    own = builtin()
+    skills = [s for s in library() if s.name in POOLS.get(pool, ()) or s.repo not in own] if pool else library()
     if not skills:
         return []
     df: dict[str, int] = {}
@@ -257,15 +269,31 @@ def coding_guide(text: str) -> tuple[str, list[str]]:
         parts.append(TDD)
         used.append("test-driven-development")
     budget = 2600 - sum(map(len, parts))
-    for skill in match(text, pool="code"):
-        if skill.name in {"frontend-design", "systematic-debugging", "test-driven-development"} or budget < 500:
+    own = builtin()
+    # the user's own skills first: they added them to be used, so they always get room
+    for skill in sorted(match(text, pool="code"), key=lambda s: s.repo in own):
+        mine = skill.repo not in own
+        if skill.name in {"frontend-design", "systematic-debugging", "test-driven-development"} or (budget < 500 and not mine):
             continue
-        digest = skill.digest(min(1400, budget))
+        digest = skill.digest(max(700, min(1400, budget)) if mine else min(1400, budget))
         if len(digest) > 200:
             parts.append(f"Skill \"{skill.name}\" (from {skill.repo}):\n{digest}")
             used.append(skill.name)
             budget -= len(digest)
     return "\n\n".join(parts), used
+
+
+def answer_guide(text: str) -> tuple[str, list[str]]:
+    """For an ordinary question: a skill from a repository the user added, when one clearly fits."""
+    own = builtin()
+    candidates = [s for s in match(text, limit=3, minimum=8.0, pool="") if s.repo not in own]
+    if not candidates:
+        return "", []
+    skill = candidates[0]
+    digest = skill.digest(900)
+    if len(digest) < 120:
+        return "", []
+    return f"Follow this skill where it applies (\"{skill.name}\", from {skill.repo}):\n{digest}", [skill.name]
 
 
 def slide_theme(topic: str) -> dict | None:

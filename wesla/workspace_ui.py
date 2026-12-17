@@ -6,6 +6,7 @@ import asyncio
 import io
 import json
 import re
+import time
 from uuid import uuid4
 from .activity import Activity, answer_output, current, checkpoint, Stopped
 from .attachments import select_passages, student_roster
@@ -14,7 +15,7 @@ from . import preview
 from .visual import encode_image, is_photo, pdf_images, png_image, read_text
 from .agent import _AnswerRecord
 from .router import conversational_reply
-from . import codegen, creator, links, medicine, speech
+from . import codegen, creator, links, medicine, speech, spelling
 from .runner import CodeRunner, RunError
 from .llm import quality_model
 from .safety import check as safety_check
@@ -75,6 +76,32 @@ class LiveInput(BaseModel):
     text: str = Field(default="", max_length=20_000)
     end: bool = False            # close the program's input (Ctrl+D)
 
+class PullRequest(BaseModel):
+    name: str = Field(min_length=1, max_length=200, pattern=r"^[\w./:@-]+$")
+
+class SpellRequest(BaseModel):
+    word: str = Field(default="", max_length=60)
+    previous: str = Field(default="", max_length=60)
+    sentence_start: bool = False
+    text: str = Field(default="", max_length=4000)
+    keep: list[str] = Field(default_factory=list, max_length=500)
+
+class DictationEnd(BaseModel):
+    keep: list[str] = Field(default_factory=list, max_length=500)
+
+class RepoRequest(BaseModel):
+    repo: str = Field(min_length=3, max_length=300)
+
+class KeyRequest(BaseModel):
+    key: str = Field(default="", max_length=400)
+
+class CloudModels(BaseModel):
+    models: list[str] = Field(default_factory=list, max_length=60)
+
+class RolesRequest(BaseModel):
+    roles: dict[str, str] = Field(default_factory=dict)
+    setup_done: bool | None = None
+
 class InstallRequest(BaseModel):
     language: Literal["python", "javascript", "typescript", "java", "go", "ruby", "c", "cpp", "rust", "csharp", "php",
                       "r", "lua", "perl", "dart"]
@@ -108,9 +135,35 @@ def wants_overview(text: str) -> bool:
     return bool(_OVERVIEW.search(text)) or len(text.split()) <= 3
 
 
+_SKILL_INSTALL = re.compile(
+    r"\b(?:install|add|download|get|import|use|load)\b[^\n]{0,60}?\bskills?\b[^\n]{0,40}?"
+    r"((?:https?://)?(?:www\.)?github\.com/[\w.-]+/[\w.-]+(?:/tree/\S+)?|\b[\w.-]+/[\w.-]+\b)"
+    r"|\b(?:install|add|download)\b[^\n]{0,30}?((?:https?://)?(?:www\.)?github\.com/[\w.-]+/[\w.-]+(?:/tree/\S+)?)"
+    r"[^\n]{0,40}?\bskills?\b", re.I)
+
+
+def skill_install_request(text: str) -> str | None:
+    """The repository in a request like 'install the skills from github.com/owner/repo'."""
+    if len(text) > 400 or not (m := _SKILL_INSTALL.search(text)):
+        return None
+    repo = (m.group(1) or m.group(2)).rstrip(".,;:!?)")
+    if "github.com" not in repo.lower() and ("." in repo.split("/")[0] or repo.lower().startswith(("and/", "or/"))):
+        return None
+    return repo
+
+
 def serve(agent, demo, port):
     app = FastAPI()
     lock = Lock()
+
+    class Routed:
+        """The model a request asks for: a cloud model ("cloud:openai:...") from its provider, else Ollama."""
+        name = "ollama"
+
+        def chat(self, messages, model=None, **kw):
+            return agent.llm.route(messages, model, **kw)
+
+    routed = Routed()
     assets = Path(__file__).with_name("web")
     app.mount("/assets", StaticFiles(directory=assets))
     artifacts = ArtifactStore(Path(agent.cfg.data_dir) / "artifacts")
@@ -123,8 +176,172 @@ def serve(agent, demo, port):
 
     @app.get("/api/models")
     def models():
-        provider = next((p for p in agent.llm.providers if p.name == "ollama"), None)
-        return provider.available_models() if provider else []
+        from . import providers
+        local = agent.llm.local()
+        try:
+            names = local.available_models() if local.name == "ollama" else []
+        except Exception:
+            names = []
+        return [n for n in names if not n.startswith("wesla-col")] + providers.chosen_models()
+
+    # ---------- setup and settings: models, keys, pictures, skills ----------
+    from . import providers, setup_jobs
+
+    def model_roles():
+        llm = agent.cfg.llm
+        return {role: getattr(llm, field) for role, field in providers.ROLES.items()}
+
+    @app.get("/api/setup/status")
+    def setup_status():
+        settings = providers.load_settings()
+        ollama = setup_jobs.ollama_status(agent.cfg.llm.ollama_url)
+        ram = setup_jobs.ram_gb()
+        return dict(
+            home=str(Path(agent.cfg.data_dir).resolve().parent), ram_gb=ram, ollama=ollama,
+            suggestions=setup_jobs.OLLAMA_SUGGESTIONS, recommended=setup_jobs.recommended(ram),
+            pictures=dict(models=setup_jobs.PICTURE_MODELS, **setup_jobs.picture_status()),
+            skills=setup_jobs.skills_count(), skill_repos=setup_jobs.skill_repos(), roles=model_roles(),
+            cloud=[dict(id=pid, name=spec["name"], keys=spec["keys"], env=spec["env"], key=providers.key_source(pid),
+                        models=(settings.get("cloud") or {}).get(pid, {}).get("models", []))
+                   for pid, spec in providers.CLOUD.items()],
+            # the setup page opens by itself only when there is surely no model yet
+            setup_done=bool(settings.get("setup_done")) or bool([m for m in ollama["models"] if not m["name"].startswith("wesla-col")])
+                       or (ollama["installed"] and not ollama["running"]) or bool(providers.chosen_models()),
+            jobs=[j.view() for j in setup_jobs.JOBS.values() if j.status in ("running", "paused") or time.time() - j.started < 600])
+
+    @app.post("/api/setup/roles")
+    def set_roles(r: RolesRequest, request: Request):
+        from_this_page(request)
+        roles = {k: v for k, v in r.roles.items() if k in providers.ROLES}
+        saved = providers.load_settings().get("roles") or {}
+        changes = {"roles": {**saved, **roles}}
+        if r.setup_done is not None:
+            changes["setup_done"] = r.setup_done
+        if providers.split(roles.get("base", "")):
+            raise HTTPException(422, "The everyday model must be a model on this computer: WESLA's learning attaches to it.")
+        providers.save_settings(changes)
+        providers.apply_settings(agent.cfg)
+        local = agent.llm.local()
+        if local.name == "ollama":
+            local.model = agent.cfg.llm.ollama_model
+        return model_roles()
+
+    @app.get("/api/jobs/{job_id}")
+    def job_status(job_id: str):
+        job = setup_jobs.JOBS.get(job_id)
+        if not job:
+            raise HTTPException(404, "No such download")
+        return job.view()
+
+    @app.post("/api/jobs/{job_id}/{action}")
+    def job_control(job_id: str, action: Literal["pause", "resume", "cancel"], request: Request):
+        from_this_page(request)
+        if job_id not in setup_jobs.JOBS:
+            raise HTTPException(404, "No such download")
+        return getattr(setup_jobs, action)(job_id).view()
+
+    @app.post("/api/ollama/pull")
+    def ollama_pull(r: PullRequest, request: Request):
+        from_this_page(request)
+        if not setup_jobs.ollama_status(agent.cfg.llm.ollama_url)["running"]:
+            if not setup_jobs.start_ollama(agent.cfg.llm.ollama_url):
+                raise HTTPException(503, "Ollama isn't running. Install or start Ollama first.")
+        return setup_jobs.pull(agent.cfg.llm.ollama_url, r.name).view()
+
+    @app.post("/api/ollama/delete")
+    def ollama_delete(r: PullRequest, request: Request):
+        from_this_page(request)
+        try:
+            setup_jobs.delete_model(agent.cfg.llm.ollama_url, r.name)
+        except Exception as e:
+            raise HTTPException(422, f"Couldn't delete {r.name}: {e}")
+        # a job the deleted model did goes to another model on this computer
+        left = [m["name"] for m in setup_jobs.ollama_status(agent.cfg.llm.ollama_url)["models"] if not m["name"].startswith("wesla-col")]
+        moved = {}
+        for role, model in model_roles().items():
+            if model in (r.name, r.name.removesuffix(":latest")) and left:
+                wanted = next((s["name"] for s in setup_jobs.OLLAMA_SUGGESTIONS if s["role"] == role and s["name"] in left), None)
+                moved[role] = wanted or left[0]
+        if moved:
+            providers.save_settings({"roles": {**(providers.load_settings().get("roles") or {}), **moved}})
+            providers.apply_settings(agent.cfg)
+            local = agent.llm.local()
+            if local.name == "ollama":
+                local.model = agent.cfg.llm.ollama_model
+        return {"deleted": r.name, "moved": moved, "roles": model_roles()}
+
+    @app.post("/api/ollama/start")
+    def ollama_start(request: Request):
+        from_this_page(request)
+        return {"running": setup_jobs.start_ollama(agent.cfg.llm.ollama_url)}
+
+    @app.post("/api/ollama/install")
+    def ollama_install(request: Request):
+        from_this_page(request)
+        return setup_jobs.install_ollama().view()
+
+    @app.post("/api/pictures/{which}")
+    def picture_install(which: Literal["hyper-sd", "sdxs"], request: Request):
+        from_this_page(request)
+        return setup_jobs.install_picture_model(which).view()
+
+    @app.post("/api/skills/add")
+    def skills_add(r: RepoRequest, request: Request):
+        from_this_page(request)
+        try:
+            return setup_jobs.add_skill_repo(r.repo).view()
+        except ValueError as e:
+            raise HTTPException(422, str(e))
+
+    @app.post("/api/skills/remove")
+    def skills_remove(r: RepoRequest, request: Request):
+        from_this_page(request)
+        try:
+            setup_jobs.remove_skill_repo(r.repo)
+        except KeyError:
+            raise HTTPException(404, "WESLA has no skills from " + r.repo)
+        return {"removed": r.repo, "skills": setup_jobs.skills_count()}
+
+    @app.post("/api/skills/download")
+    def skills_download(request: Request):
+        from_this_page(request)
+        return setup_jobs.install_skills().view()
+
+    def cloud_provider(provider: str) -> str:
+        if provider not in providers.CLOUD:
+            raise HTTPException(404, "Unknown provider")
+        return provider
+
+    @app.post("/api/cloud/{provider}/key")
+    def cloud_key(provider: str, r: KeyRequest, request: Request):
+        """Check a key with the provider, then keep it in the system's credential store."""
+        from_this_page(request)
+        provider, key = cloud_provider(provider), r.key.strip()
+        try:
+            if not key:
+                providers.set_key(provider, "")
+                return {"key": providers.key_source(provider), "models": []}
+            models = providers.list_models(provider, key)
+            providers.set_key(provider, key)
+        except providers.ProviderError as e:
+            raise HTTPException(422, str(e))
+        return {"key": "saved", "models": models}
+
+    @app.get("/api/cloud/{provider}/models")
+    def cloud_models(provider: str):
+        try:
+            return providers.list_models(cloud_provider(provider))
+        except providers.ProviderError as e:
+            raise HTTPException(422, str(e))
+
+    @app.post("/api/cloud/{provider}/chosen")
+    def cloud_chosen(provider: str, r: CloudModels, request: Request):
+        from_this_page(request)
+        provider = cloud_provider(provider)
+        cloud = providers.load_settings().get("cloud") or {}
+        cloud[provider] = {"models": sorted(set(r.models))}
+        providers.save_settings({"cloud": cloud})
+        return cloud[provider]
 
     jobs = {}
 
@@ -136,6 +353,74 @@ def serve(agent, demo, port):
         return artifacts.save(file.filename or "upload", data)
 
     speech.warm_up()
+    spelling.warm_up()
+
+    def kept(words) -> set[str]:
+        return {w.strip().lower() for w in words if isinstance(w, str) and 0 < len(w.strip()) < 60}
+
+    # ---------- live dictation: the page sends the microphone every half second ----------
+    @app.post("/api/speech/start")
+    def speech_start(request: Request):
+        from_this_page(request)
+        try:
+            live = speech.start_live()
+        except speech.SpeechError as e:
+            raise HTTPException(501, str(e))
+        return {"id": live.id, "rate": speech.RATE, "spelling": spelling.available()}
+
+    def live_session(live_id: str):
+        try:
+            return speech.session(live_id)
+        except KeyError:
+            raise HTTPException(404, "This dictation has ended. Press the mic to start again.")
+        except speech.SpeechError as e:
+            raise HTTPException(422, str(e))
+
+    @app.post("/api/speech/{live_id}/audio")
+    async def speech_audio(live_id: str, request: Request):
+        """16 kHz mono 16-bit samples. Raw bytes, not JSON: such a request from another site needs a preflight too."""
+        if request.headers.get("content-type", "") != "application/octet-stream":
+            raise HTTPException(415, "Send the samples as application/octet-stream.")
+        data = await request.body()
+        if len(data) > speech.RATE * 2 * 30:
+            raise HTTPException(413, "Send at most 30 seconds at a time.")
+        live = live_session(live_id)
+        live.add(data)
+        keep = kept(request.headers.get("x-wesla-keep", "").split(","))
+        if request.headers.get("x-wesla-spelling") == "off":
+            keep.add("*")
+        return await asyncio.to_thread(live.update, keep)
+
+    @app.post("/api/speech/{live_id}/finish")
+    def speech_finish(live_id: str, r: DictationEnd, request: Request):
+        from_this_page(request)
+        live = live_session(live_id)
+        try:
+            return live.finish(kept(r.keep))
+        except speech.SpeechError as e:
+            raise HTTPException(422, str(e))
+        finally:
+            speech.SESSIONS.pop(live_id, None)
+
+    @app.post("/api/speech/{live_id}/cancel")
+    def speech_cancel(live_id: str, request: Request):
+        from_this_page(request)
+        speech.SESSIONS.pop(live_id, None)
+        return {"cancelled": live_id}
+
+    @app.post("/api/spell")
+    def spell(r: SpellRequest, request: Request):
+        """A typo the user just typed: the correction, or none. With text: every word of it."""
+        from_this_page(request)
+        if not spelling.available():
+            return {"suggestion": None, "text": r.text, "changes": []}
+        keep = kept(r.keep)
+        if r.text:
+            text, changes = spelling.correct(r.text, keep)
+            return {"text": text, "changes": changes}
+        word = r.word.strip()
+        fix = None if not word or word.lower() in keep else spelling.suggest(word, r.previous, r.sentence_start)
+        return {"suggestion": fix}
 
     @app.post("/api/transcribe")
     def transcribe(file: UploadFile):
@@ -321,7 +606,7 @@ def serve(agent, demo, port):
         if any(re.search(restriction, t, re.I) for t in [q.text, *(h.text for h in q.history if h.role == "user")]):
             return None
         checkpoint("Checking whether the supplied context answers your question")
-        provider = next(p for p in agent.llm.providers if p.name == "ollama")
+        provider = routed
         dialogue = "\n".join(t.text[-800:] for t in q.history[-3:])
         decision = provider.chat([
             {"role":"system", "content":(
@@ -352,7 +637,7 @@ def serve(agent, demo, port):
     def overview_of_file(q, f):
         """One section of a several-file answer: a medicine photo is identified, another photo is
         described, a document is summarised. Saved per file, so asking again costs nothing."""
-        provider = next(p for p in agent.llm.providers if p.name == "ollama")
+        provider = routed
         cache = None
         if f.id:
             cache = artifacts.directory / f.id / f"overview-{OVERVIEW_VERSION}-{re.sub(r'[^\w.-]', '_', document_model(q) or agent.cfg.llm.ollama_model)}.json"
@@ -430,7 +715,7 @@ def serve(agent, demo, port):
         evidence = "\n\n".join(f"[{i}] {c.render(budget)}" for i, c in enumerate(contents, 1))
         question = links.URL.sub("", q.text).strip() or "What is this?"
         previous = "\n".join(f"{turn.role}: {turn.text[-400:]}" for turn in q.history[-4:])
-        provider = next(p for p in agent.llm.providers if p.name == "ollama")
+        provider = routed
         checkpoint("Reading what the link contains")
         messages = [
             {"role": "system", "content": (
@@ -531,7 +816,7 @@ def serve(agent, demo, port):
             text = f"Here is a picture of **{topic}**. Ask again for a different version, or describe the changes you want."
             return dict(text=text, sources=[], id=key, route="create", creations=[item],
                         details={"generator": image_maker.model or creator.IMAGE_MODEL, "prompt": prompt}, decisions=[])
-        provider = next(p for p in agent.llm.providers if p.name == "ollama")
+        provider = routed
         research, sources = "", []
         if kind != "xlsx":
             checkpoint(f"Researching {topic}")
@@ -595,10 +880,13 @@ def serve(agent, demo, port):
             return q.model
         wanted = agent.cfg.llm.code_model
         from .llm import ollama_installed
-        return wanted if wanted in ollama_installed(agent.cfg.llm.ollama_url) else document_model(q)
+        from . import providers
+        cloud = providers.split(wanted)
+        usable = providers.get_key(cloud[0]) if cloud else wanted in ollama_installed(agent.cfg.llm.ollama_url)
+        return wanted if usable else document_model(q)
 
     def code_answer(q):
-        provider = next(p for p in agent.llm.providers if p.name == "ollama")
+        provider = routed
         model = code_model(q)
         from . import skills
         # a follow-up ("make the button blue") keeps the design system of the request that started the project
@@ -618,7 +906,7 @@ def serve(agent, demo, port):
 
     def medicine_answer(q, images, evidence, image_labels):
         """Photo of a medicine: read the package with the vision model, then explain it from medical sources."""
-        provider = next(p for p in agent.llm.providers if p.name == "ollama")
+        provider = routed
         checkpoint("Reading the medicine package")
         messages = medicine.extraction_messages(evidence, ", ".join(image_labels), q.text)
         messages[-1]["images"] = [image for _, image in images]
@@ -674,6 +962,31 @@ def serve(agent, demo, port):
 
         return StreamingResponse(lines(), media_type="application/x-ndjson")
 
+    def skill_install_answer(repo_text, start):
+        """'Install the skills from github.com/owner/repo': WESLA downloads them and uses them from now on."""
+        key = uuid4().hex[:10]
+        agent._answers[key] = _AnswerRecord()
+        try:
+            job = setup_jobs.add_skill_repo(repo_text)
+        except ValueError as e:
+            text = str(e)
+        else:
+            checkpoint(f"Downloading the skills from {job.title.removeprefix('Add skills from ')}")
+            while job.status == "running":
+                checkpoint()
+                time.sleep(0.3)
+            if job.status == "done":
+                from . import skills as skill_lib
+                repo = job.title.removeprefix("Add skills from ")
+                names = sorted(s.name for s in skill_lib.library() if s.repo == repo)
+                shown = ", ".join(f"**{n}**" for n in names[:12]) + (f" and {len(names) - 12} more" if len(names) > 12 else "")
+                text = (f"{job.message} WESLA uses them from now on, whenever a question or a coding request fits one: {shown}.\n\n"
+                        "You can see or remove them in Settings › Models › Skills.")
+            else:
+                text = f"I couldn't add those skills: {job.error or job.message}"
+        return dict(text=text, html=markdown.render(text), role="assistant", id=key, route="parametric",
+                    details={"generator": "skills installer"}, decisions=[], sources=[], seconds=round(monotonic() - start, 1))
+
     def answer_question(q, job):
         jobs[q.request_id] = job
         token = current.set(job)
@@ -698,6 +1011,8 @@ def serve(agent, demo, port):
                 return dict(text=short, html=markdown.render(short), role="assistant", id=key,
                             route="parametric", details={"generator":"built-in"}, decisions=[],
                             sources=[], seconds=round(monotonic()-start, 1))
+            if not q.files and (repo_text := skill_install_request(q.text)):
+                return skill_install_answer(repo_text, start)
             with lock:
                 checkpoint("Preparing the conversation")
                 if q.files:
@@ -804,7 +1119,7 @@ def serve(agent, demo, port):
                             sources = [f"{file.name} · {sheet}"]
                             generator = "Spreadsheet lookup"
                         else:
-                            provider = next(p for p in agent.llm.providers if p.name == "ollama")
+                            provider = routed
                             model = agent.cfg.llm.ollama_vision_model if images else document_model(q)
                             checkpoint("Analyzing images locally" if images else "Reading extracted document text")
                             with answer_output():
@@ -826,7 +1141,7 @@ def serve(agent, demo, port):
                 elif q.selected_text and (lookup := research_query(q, "")):
                     reply = routed_answer(q, lookup)
                 elif q.selected_text:
-                    provider = next((p for p in agent.llm.providers if p.name == "ollama"), None)
+                    provider = routed
                     if provider is None:
                         raise HTTPException(503, "Local Ollama is required for selected-text questions.")
                     checkpoint("Answering about the selected text")

@@ -21,6 +21,17 @@ def test_too_quiet_is_reported(monkeypatch):
 def test_quiet_voice_is_amplified_before_whisper(monkeypatch):
     seen = {}
     monkeypatch.setattr(speech, "decode", lambda audio: (np.sin(np.arange(16000 * 2) / 8) * 0.02).astype(np.float32))
-    monkeypatch.setattr(speech, "_model", lambda: lambda clip, **kw: seen.setdefault("peak", float(np.max(np.abs(clip["raw"])))) and {"text": " hello wesla "})
+
+    class Model:
+        def transcribe(self, clip, **kw):
+            seen["peak"] = float(np.max(np.abs(clip)))
+            seen["prompt"] = kw.get("initial_prompt", "")
+            return [type("Segment", (), {"text": " hello wesla ", "no_speech_prob": 0.1})()], None
+    monkeypatch.setattr(speech, "fast_available", lambda: True)
+    monkeypatch.setattr(speech, "_whisper", lambda size: Model())
+    monkeypatch.setattr(speech, "spelling", None, raising=False)
+    from wesla import spelling
+    monkeypatch.setattr(spelling, "available", lambda: False)
     assert speech.transcribe(b"clip") == "hello wesla"
-    assert seen["peak"] == pytest.approx(0.5, abs=0.01)
+    assert seen["peak"] == pytest.approx(0.9, abs=0.01)            # brought up to a clear level
+    assert "ChatGPT" in seen["prompt"]                              # the vocabulary hint ("AI", not "A1")

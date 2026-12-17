@@ -5,7 +5,7 @@ data_dir = "data"
 
 [llm]
 providers = ["ollama", "groq"]          # tried in order; add "openrouter" or "echo"
-ollama_url = "http://localhost:11434"
+ollama_url = "http://127.0.0.1:11434"
 ollama_model = "llama3.2:1b"            # base learning model (columns are wesla-col_XXX)
 groq_model = "llama-3.1-8b-instant"     # needs GROQ_API_KEY
 temperature = 0.2

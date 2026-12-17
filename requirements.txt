@@ -2,6 +2,8 @@
 numpy>=1.26
 requests>=2.31
 psutil>=5.9           # the code runner stops endless loops by CPU time
+keyring>=24           # API keys go to the system credential store
+uv>=0.4               # fast installs for the code runner and the picture environment
 sentence-transformers>=3.0
 faiss-cpu>=1.8
 datasketch>=1.6
@@ -20,7 +22,9 @@ rapidocr-onnxruntime>=1.4,<2; platform_system != 'Windows'
 markitdown[docx,pptx,xlsx,xls,pdf,outlook]>=0.1.10
 # Optional, installed separately (not from PyPI; the PyPI "agent-reach" package is a different project):
 #   Agent-Reach for YouTube / X / Reddit / GitHub / Bilibili links: https://github.com/Panniantong/Agent-Reach
-# Dictation uses Whisper through transformers (comes with sentence-transformers) and needs ffmpeg:
-#   winget install Gyan.FFmpeg
+# live dictation: Whisper base (live) and small (accurate), int8 on the CPU; no ffmpeg needed
+faster-whisper>=1.1
+# spelling correction for typed and dictated messages (English word frequencies, offline)
+symspellpy>=6.7
 # pictures for "create an image of ..." and for decks (SDXS, one step on the CPU; the model downloads once, about 2.7 GB)
 diffusers>=0.32

@@ -38,28 +38,99 @@ Design choices beyond the proposal text (all configurable in `config.toml`):
   is what raises U.
 - **Novelty N** is measured against knowledge already learned or queued, not against all memory.
 
-## Run WESLA locally
+## Install and run WESLA
 
-The chat app runs on a CPU. Install Git, Python (tested with 3.12), and Ollama. Start Ollama, then clone this version and create a Python environment.
+WESLA is open source (MIT) and runs on your own computer: the models, your chats, files and memory stay on it.
+
+### Windows: one command
+
+Open **cmd** or **PowerShell** and paste:
+
+```bat
+powershell -ExecutionPolicy Bypass -c "irm https://raw.githubusercontent.com/Ashraf439/wesla/main/install.ps1 | iex"
+```
+
+The installer:
+- installs Python 3.12 and [Ollama](https://ollama.com) with winget, if they are missing (Ollama runs the AI models);
+- makes WESLA's own Python environment in `%LOCALAPPDATA%\WESLA` and installs WESLA from this repository (about 1.5 GB of libraries, a few minutes);
+- adds the `wesla` command.
+
+Then open a **new** cmd window and type:
+
+```bat
+wesla
+```
+
+WESLA starts Ollama if it isn't running and opens in your browser at http://127.0.0.1:7860. Close the cmd window, or press Ctrl+C in it, to stop WESLA.
+
+### Linux and macOS
 
 ```sh
-git clone --branch feature/document-aware-chat https://github.com/Ashraf439/wesla.git
+curl -fsSL https://raw.githubusercontent.com/Ashraf439/wesla/main/install.sh | sh
+wesla
+```
+
+### First run: choose your models
+
+The first time, WESLA opens its **Setup** page. It checks this computer's memory, ticks the models that fit, and shows each one's size. Tick what you want and press **Download**:
+
+| Model | Size | For |
+|---|---|---|
+| llama3.2:1b | 1.3 GB | everyday answers; WESLA's learning model |
+| llama3.2:3b | 2.0 GB | careful answers (health, documents) |
+| qwen2.5-coder:3b | 1.9 GB | code |
+| qwen3-vl:2b-instruct | 1.9 GB | photos, screenshots, medicine packs |
+| Hyper-SD SDXL (optional) | 4.6 GB + 1.3 GB | pictures, about 15 s each on a CPU |
+| SDXS-512 (optional) | 2.7 GB | smaller, faster pictures |
+
+The embedding, fact-checking and dictation models (about 1 GB) download once on the first start.
+
+### Settings › Models
+
+Everything can be changed later in **Settings › Models**:
+- **Download any Ollama model** by name (anything from [ollama.com/library](https://ollama.com/library)). Every download can be **paused, resumed or cancelled**; a resumed download continues from where it stopped.
+- **Delete any model** to remove it from the computer completely. If WESLA was using it, another model on the computer takes over its job.
+- **Choose which model does what**: everyday answers, careful answers, code, and photos. The model picker under the message box can also pick a model for one chat.
+- **Cloud models with your own API key**: OpenAI, Anthropic (Claude), Google Gemini, Groq, OpenRouter, Mistral, DeepSeek, xAI (Grok) and Together AI. WESLA checks the key, then keeps it in your system's credential store (Windows Credential Manager on Windows), never in WESLA's files. Tick the models to show in the picker. If a cloud model fails, the local model answers instead. Questions you send to a cloud model leave your computer.
+- **Pictures**, and **skills**: guides WESLA follows when a question or coding request fits one. WESLA comes with 9 open-source skill collections. To add more, paste any public GitHub repository with skills (folders with a `SKILL.md`) under **Add skills from GitHub**, or just ask in chat: *install the skills from github.com/owner/repo*. WESLA keeps only their text (no programs), uses them from then on, and lists them with a Remove button. Add only repositories you trust: WESLA follows what a skill says.
+
+A model you install yourself with `ollama pull <name>` appears in WESLA too.
+
+### Dictation and spelling
+
+Press the mic, or **Ctrl+M**, and speak: the words appear in the message box while you talk. A fast Whisper model writes them as you speak, and a more accurate one rewrites each phrase when you pause. Everything runs on your computer, and soft voices are made louder before Whisper hears them. Press **Enter** or **Ctrl+M** to finish, and **Esc** to cancel.
+
+WESLA also fixes clear typos as you type and dictate, such as *teh* → *the* and *recieve* → *receive*. It leaves names, code, links and technical words alone. Press **Backspace** straight after a fix, or **Undo** on the note, to keep your word; WESLA won't change that word again. To turn this off, untick **Correct spelling as I type and dictate** in Settings.
+
+### Commands
+
+| Command | Does |
+|---|---|
+| `wesla` | start WESLA and open it in the browser |
+| `wesla --port 8000` / `wesla --no-browser` | another port / don't open the browser |
+| `wesla update` | install the newest WESLA from GitHub |
+| `wesla where` | show the folder with WESLA's settings and data |
+| `wesla ask "question"` / `wesla chat` | ask from the terminal |
+| `wesla doctor` / `wesla logs` | check the setup / show the log |
+
+WESLA keeps its data in `%USERPROFILE%\.wesla` (`~/.wesla` on Linux and macOS): `config.toml`, `settings.json` (your Settings choices) and `data/` (memory, uploads, programs, picture models). Set `WESLA_HOME` to use another folder. To uninstall, delete `%LOCALAPPDATA%\WESLA` and `%USERPROFILE%\.wesla`, and remove `%LOCALAPPDATA%\WESLA\bin` from your PATH. Ollama has its own uninstaller.
+
+### From source (for development)
+
+Install Git, Python 3.12 and Ollama, then:
+
+```sh
+git clone https://github.com/Ashraf439/wesla.git
 cd wesla
 python -m venv .venv
+.venv\Scripts\activate          # macOS/Linux: source .venv/bin/activate
+pip install -e .
+wesla
 ```
 
-Activate the environment with `.\.venv\Scripts\Activate.ps1` in Windows PowerShell or `source .venv/bin/activate` on macOS/Linux. Then run:
+A source checkout keeps its data in its own `data/` folder (WESLA finds `config.toml` next to the `wesla` package). Web research needs internet access; the default search provider works without an API key. Set `TAVILY_API_KEY` for the optional second search provider.
 
-```sh
-python -m pip install -r requirements.txt
-ollama pull llama3.2:1b
-ollama pull qwen3-vl:2b-instruct
-python -m wesla ui
-```
-
-Open [the local chat workspace](http://localhost:7860). The second Ollama model handles photos and scanned documents. The first app launch also downloads the embedding and verification models. Web research needs internet access. The default search provider works without an API key. Set `TAVILY_API_KEY` for the optional second search provider or `GROQ_API_KEY` for the optional generation fallback.
-
-Run `python -m pytest -q` for the offline tests, `python -m wesla demo` for the offline walkthrough, or `python -m wesla chat` for the terminal interface.
+Run `python -m pytest -q` for the offline tests, `wesla demo` for the offline walkthrough, or `wesla chat` for the terminal interface.
 
 ## Ask about a file or part of an answer
 

@@ -7,3 +7,9 @@ __pycache__/
 *.sqlite
 *.index.npz
 .vs
+
+# choices made on the Settings page (per computer)
+settings.json
+# package build leftovers
+build/
+*.egg-info/

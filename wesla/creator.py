@@ -492,7 +492,8 @@ MIME = {"pptx": "application/vnd.openxmlformats-officedocument.presentationml.pr
         "png": "image/png"}
 
 
-DATA = Path(__file__).resolve().parent.parent / "data"
+from .home import data_dir as _data_dir
+DATA = _data_dir()          # data/ of a source checkout, or ~/.wesla/data when installed
 BEST_IMAGE_MODEL = "Hyper-SD SDXL 1-step (OpenVINO int8)"
 
 
