@@ -6,6 +6,7 @@ import asyncio
 import io
 import json
 import re
+import subprocess
 import time
 from uuid import uuid4
 from .activity import Activity, answer_output, current, checkpoint, Stopped
@@ -17,6 +18,7 @@ from .agent import _AnswerRecord
 from .router import conversational_reply
 from . import codegen, creator, links, medicine, speech, spelling
 from .runner import CodeRunner, RunError
+from .terminal import LABELS as TERMINAL_LABELS, Terminal, available as terminal_available
 from .llm import quality_model
 from .safety import check as safety_check
 from typing import Literal
@@ -111,6 +113,15 @@ class InstallRequest(BaseModel):
 class ProjectZip(BaseModel):
     name: str = Field(default="wesla-project", max_length=80)
     files: list[CodeFile] = Field(min_length=1, max_length=200)
+    overview: str = Field(default="", max_length=4000)    # what the answer said it built, for the README
+    request: str = Field(default="", max_length=2000)     # what the user asked for
+
+class TerminalRequest(BaseModel):
+    command: str = Field(min_length=1, max_length=20_000)
+    shell: Literal["", "powershell", "cmd", "bash"] = ""   # "": the shell the commands are written for
+    tag: str = Field(default="", max_length=40)            # the code block's language tag (```powershell)
+    files: list[CodeFile] = Field(default_factory=list, max_length=60)   # the answer's files, in the folder it runs in
+    confirmed: bool = False      # the user saw the warning for a risky command and chose to run it
 
 class Vote(BaseModel):
     id: str
@@ -437,12 +448,54 @@ def serve(agent, demo, port):
 
     code_runner = CodeRunner(Path(agent.cfg.data_dir) / "runner")
     code_runner.cleanup()
+    terminal = Terminal(code_runner)
+    import atexit
+    atexit.register(terminal.stop_all)
 
     def from_this_page(request: Request):
         # JSON requests from another origin need a preflight this server never allows, so a page
         # shown in the preview (or any website) cannot run programs or install packages.
         if not request.headers.get("content-type", "").startswith("application/json"):
             raise HTTPException(415, "Send JSON.")
+        # and a website whose name was pointed at this computer (DNS rebinding) is turned away by name
+        host = request.headers.get("host", "").rsplit(":", 1)[0].strip("[]").lower()
+        if host not in {"127.0.0.1", "localhost", "::1", "testserver"} and not host.endswith(".localhost"):
+            raise HTTPException(403, "Open WESLA at http://127.0.0.1 to use this.")
+
+    # ---------- the terminal: commands from answers ----------
+    @app.get("/api/terminal/shells")
+    def terminal_shells():
+        return {"shells": [{"id": s, "label": TERMINAL_LABELS[s]} for s in terminal_available()]}
+
+    @app.post("/api/terminal")
+    def terminal_run(r: TerminalRequest, request: Request):
+        from_this_page(request)
+        try:
+            return terminal.start(r.command, r.shell, r.tag, [f.model_dump() for f in r.files], r.confirmed)
+        except (ValueError, RunError, OSError) as e:
+            raise HTTPException(422, str(e))
+
+    @app.post("/api/terminal/admin")
+    def terminal_admin(r: TerminalRequest, request: Request):
+        from_this_page(request)
+        try:
+            return terminal.as_admin(r.command, r.shell, [f.model_dump() for f in r.files])
+        except (ValueError, RunError, OSError, subprocess.TimeoutExpired) as e:
+            raise HTTPException(422, str(e))
+
+    @app.get("/api/terminal/{session_id}")
+    def terminal_status(session_id: str, since: int = 0):
+        return terminal.status(session_id, since)
+
+    @app.post("/api/terminal/{session_id}/input")
+    def terminal_input(session_id: str, r: LiveInput, request: Request):
+        from_this_page(request)
+        return {"ok": terminal.send(session_id, r.text, r.end)}
+
+    @app.post("/api/terminal/{session_id}/stop")
+    def terminal_stop(session_id: str, request: Request):
+        from_this_page(request)
+        return {"stopped": terminal.stop(session_id)}
 
     @app.post("/api/run")
     def run_code(r: RunRequest, request: Request):
@@ -493,13 +546,20 @@ def serve(agent, demo, port):
     @app.post("/api/project/zip")
     def project_zip(z: ProjectZip):
         import zipfile
-        from .runner import safe_path
+        from .runner import project_extras, readme_for, readme_install_section, safe_path
         name = re.sub(r"[^\w.-]+", "-", z.name).strip("-.") or "wesla-project"
         buffer = io.BytesIO()
-        from .runner import readme_for
         files = [f.model_dump() for f in z.files]
-        if not any(Path(f["name"]).name.lower() == "readme.md" for f in files):
-            files.append({"name": "README.md", "content": readme_for(name, files, code_runner.node_builtins())})
+        builtins = code_runner.node_builtins()
+        try:          # package lists the project lacks (requirements.txt, package.json), then a README that explains it all
+            files += project_extras(name, files, builtins, code_runner.node_versions())
+            readme = next((f for f in files if Path(f["name"]).name.lower() == "readme.md"), None)
+            if readme:
+                readme["content"] = readme_install_section(readme["content"], files, builtins)
+            else:
+                files.append({"name": "README.md", "content": readme_for(name, files, builtins, z.overview, z.request)})
+        except RunError as e:
+            raise HTTPException(422, str(e))
         with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as archive:
             for f in [CodeFile(**f) for f in files]:
                 try:

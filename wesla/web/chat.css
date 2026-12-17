@@ -530,3 +530,22 @@ footer form{position:relative}
 .too-big summary{cursor:pointer;color:var(--muted);font-size:14px;padding:6px 0}
 .too-big .setup-choice{opacity:.8}
 .model-table tr.removed td:not(:last-child){color:var(--faint)}
+
+/* the terminal: commands from answers, run in the side panel */
+.term-shell{display:flex;align-items:center;gap:8px;padding:0 0 8px;font-size:12px;color:var(--muted)}
+.term-shell select{border:1px solid var(--line);background:var(--bg);color:var(--ink);border-radius:7px;padding:4px 8px;font:inherit;font-size:13px}
+.term-where{align-self:center;padding:0 0 8px 6px;font-size:12px;color:var(--faint);min-width:0}
+.term-console{min-height:90px}
+.term-command{color:#ffffff;font-weight:600}
+.term-prompt{color:#7ee0c3;font-weight:600;user-select:none}
+.term-note{font-size:12.5px;padding:7px 11px}
+.term-after{display:flex;flex-direction:column;gap:10px}
+.term-after:empty{display:none}
+.term-after .runner-fix{margin:0}
+.term-block{margin:4px 0}
+.term-block .code-toolbar .code-run{margin-left:auto}
+.runner-needs-text{color:var(--muted);font-size:14px}
+.term-warning{border-color:var(--amber)}
+.term-warning strong{color:var(--amber)}
+.term-warning-text{font-size:14px}
+.primary-action.term-danger{background:var(--amber);color:#1b1003}

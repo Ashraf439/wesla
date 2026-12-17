@@ -191,6 +191,81 @@ class RunError(ValueError):
     pass
 
 
+# "No module named 'flask'", "Cannot find module 'express'": a package the import scan missed
+_MISSING_MODULE = {
+    "python": re.compile(r"ModuleNotFoundError: No module named '([\w.]+)'"),
+    "javascript": re.compile(r"Cannot find (?:module|package) '((?:@[\w.-]+/)?[\w.-]+)[^']*'"),
+}
+
+
+def missing_from_error(language: str, text: str) -> list[str]:
+    """Packages an error says are missing, as the package installer names them."""
+    language = "javascript" if language == "typescript" else language
+    pattern = _MISSING_MODULE.get(language)
+    names = []
+    for name in pattern.findall(text or "") if pattern else []:
+        if language == "python":
+            top = name.split(".")[0]
+            if top in sys.stdlib_module_names:
+                continue
+            name = PIP_NAMES.get(name, PIP_NAMES.get(top, top))
+        if PACKAGE_NAME.match(name) and name not in names:
+            names.append(name)
+    return names
+
+
+def install_command(language: str, packages: list[str]) -> str | None:
+    """The command a person types to install these packages, which WESLA's terminal runs in its code folder
+    (pip and gem into its own environments, npm into its shared package folder), or None when the language's
+    packages are fetched another way (Java jars, Go modules, crates, NuGet)."""
+    packages = [p for p in packages if PACKAGE_NAME.match(p)]
+    if not packages:
+        return None
+    if language == "python":
+        return "pip install " + " ".join(packages)
+    if language in {"javascript", "typescript"}:
+        return "npm install " + " ".join(packages)
+    if language == "ruby":
+        return "gem install --no-document " + " ".join(packages)
+    if language == "r":
+        names = ", ".join(f"'{p}'" for p in packages)
+        return f"Rscript -e \"install.packages(c({names}), repos = 'https://cloud.r-project.org')\""
+    return None
+
+
+def toolchain_command(language: str) -> str | None:
+    chain = TOOLCHAINS.get(language)
+    if not chain or os.name != "nt":
+        return None
+    command = f"winget install --id {chain['winget']} --exact --accept-package-agreements --accept-source-agreements"
+    if language == "rust":      # the GNU toolchain brings its own linker, so Rust works without Visual Studio's build tools
+        command += '\n& "$env:USERPROFILE\\.cargo\\bin\\rustup.exe" default stable-x86_64-pc-windows-gnu'
+    return command
+
+
+def default_shell() -> str:
+    return "powershell" if os.name == "nt" else "bash"
+
+
+def saved_path() -> list[str]:
+    """PATH as Windows has it saved now (machine, then user): a tool installed after WESLA started is on it."""
+    if os.name != "nt":
+        return []
+    folders = []
+    try:
+        import winreg
+        for root, key in ((winreg.HKEY_LOCAL_MACHINE, r"SYSTEM\CurrentControlSet\Control\Session Manager\Environment"),
+                          (winreg.HKEY_CURRENT_USER, "Environment")):
+            try:
+                with winreg.OpenKey(root, key) as k:
+                    folders += [os.path.expandvars(d) for d in winreg.QueryValueEx(k, "Path")[0].split(";") if d]
+            except OSError:
+                continue
+    except ImportError:
+        pass
+    return folders
+
+
 ANSI = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]")
 SERVER_URL = re.compile(r"https?://(?:localhost|127\.0\.0\.1|0\.0\.0\.0|\[::1?\]):(\d{2,5})|\b(?:port|listening on|running on)\D{0,12}(\d{4,5})\b", re.I)
 SERVER_START_S = 60
@@ -233,6 +308,19 @@ def server_kind(language: str, sources: dict[str, str], entry: str) -> str | Non
     return None
 
 
+def serving_file(sources: dict[str, str]) -> tuple[str, str] | None:
+    """The program that serves a project's web pages (an Express, Flask or FastAPI app), if it has one."""
+    for n, code in sources.items():
+        language = language_of(n)
+        if language in {"javascript", "typescript"} and re.search(r"\.listen\(|createServer\(|Bun\.serve|Deno\.serve", code) \
+                and re.search(r"\brequire\(|^\s*import\s", code, re.M):
+            return n, language
+        if language == "python" and server_kind("python", sources, n) and re.search(
+                r"\b(?:Flask|FastAPI|Dash|Bottle|Sanic|HTTPServer|streamlit|gradio)\b", code):
+            return n, language
+    return None
+
+
 class Server:
     def __init__(self, process: subprocess.Popen, folder: Path):
         import threading
@@ -259,8 +347,16 @@ class Live:
     comes, and what the user types is sent to it. It may wait for input as long as it likes, but may only
     compute (use the CPU) for LIVE_CPU_S seconds, and stay open LIVE_MAX_S in all."""
 
-    def __init__(self, process: subprocess.Popen, folder: Path, meta: tuple):
+    def __init__(self, process: subprocess.Popen, folder: Path, meta: tuple | None, *, cpu_limit: float | None = None,
+                 max_seconds: float | None = None, idle_limit: float = 120, max_output: int = MAX_OUTPUT, tidy: bool = False):
+        """folder: removed from what the program prints. tidy: progress lines redrawn with \r keep only their
+        last state, and the spaces tables are padded with go (for commands run as in a terminal)."""
         self.process, self.folder, self.meta = process, folder, meta
+        # read when it starts (not when this was written), so the limits can be changed
+        self.cpu_limit = LIVE_CPU_S if cpu_limit is None else cpu_limit
+        self.max_seconds = LIVE_MAX_S if max_seconds is None else max_seconds
+        self.idle_limit = idle_limit
+        self.max_output, self.tidy = max_output, tidy
         self.chunks: list[list[str]] = []          # [stream, text]: "out", "err", or "in" (what the user typed)
         self.size = 0
         self.started = self.last_input = time.monotonic()
@@ -276,16 +372,17 @@ class Live:
 
     def _add(self, stream: str, text: str) -> None:
         with self._lock:
-            if self.size >= MAX_OUTPUT:
+            if self.size >= self.max_output:
                 return
-            if self.size + len(text) >= MAX_OUTPUT:
-                text = text[: MAX_OUTPUT - self.size] + "\n... (the rest of the output was cut: too long)\n"
+            if self.size + len(text) >= self.max_output:
+                text = text[: self.max_output - self.size] + "\n... (the rest of the output was cut: too long)\n"
             self.size += len(text)
             self.chunks.append([stream, text])
 
     def _read(self, stream, name: str) -> None:
         decoder = codecs.getincrementaldecoder("utf-8")("replace")
         folder = str(self.folder) + os.sep
+        pending = ""                                 # a "\r" at the end of a read may be the start of "\r\n"
         while True:
             try:
                 data = stream.read(4096)            # unbuffered pipe: returns whatever has arrived
@@ -293,7 +390,11 @@ class Live:
                 break
             if not data:
                 break
-            text = ANSI.sub("", decoder.decode(data)).replace("\r\n", "\n").replace(folder, "")
+            text = pending + decoder.decode(data)
+            pending = "\r" if text.endswith("\r") else ""
+            text = ANSI.sub("", text[:-1] if pending else text).replace("\r\n", "\n").replace(folder, "")
+            if self.tidy:                            # "\r" redraws a line: keep one, so the page clears what came before
+                text = re.sub(r"[ \t]+\n", "\n", re.sub(r"(?:[^\n\r]*\r)+(?=[^\n\r])", "\r", text))
             if text:
                 self._add(name, text)
 
@@ -306,14 +407,14 @@ class Live:
         while self.process.poll() is None:
             time.sleep(0.5)
             now = time.monotonic()
-            busy, limit = now - self.last_input, 120
+            busy, limit = now - self.last_input, self.idle_limit
             if proc is not None:
                 try:
                     busy = sum(t.user + t.system for t in [proc.cpu_times(), *(c.cpu_times() for c in proc.children(recursive=True))])
-                    limit = LIVE_CPU_S
+                    limit = self.cpu_limit
                 except Exception:
                     pass
-            if busy > limit or now - self.started > LIVE_MAX_S:
+            if busy > limit or now - self.started > self.max_seconds:
                 self.timed_out = True
                 _kill(self.process)
                 break
@@ -451,11 +552,19 @@ def python_imports(sources: dict[str, str]) -> set[str]:
 _JS_IMPORT = re.compile(r"""(?:require\(\s*|import\s*\(\s*|from\s+|import\s+)['"]([^'"\s]+)['"]""")
 
 
+_VIEW_ENGINES = {"pug": "pug", "jade": "pug", "ejs": "ejs", "hbs": "hbs", "handlebars": "express-handlebars",
+                 "mustache": "mustache-express", "njk": "nunjucks", "nunjucks": "nunjucks", "twig": "twig"}
+
+
 def node_imports(sources: dict[str, str], builtins: set[str]) -> set[str]:
     names = set()
     for name, code in sources.items():
+        if name.endswith((".pug", ".ejs", ".hbs", ".njk")):           # templates Express loads by name, with no import
+            names.add(_VIEW_ENGINES[Path(name).suffix[1:]])
         if not name.endswith((".js", ".mjs", ".cjs", ".ts", ".jsx")):
             continue
+        for engine in re.findall(r"""['"]view engine['"]\s*,\s*['"](\w+)['"]""", code):
+            names.add(_VIEW_ENGINES.get(engine.lower(), engine.lower()))
         for spec in _JS_IMPORT.findall(code):
             if spec.startswith((".", "/", "node:", "http:", "https:")):
                 continue
@@ -535,6 +644,18 @@ class CodeRunner:
             return set(json.loads(run.stdout or b"[]"))
         except json.JSONDecodeError:
             return set()
+
+    def node_versions(self) -> dict[str, str]:
+        """Versions of the npm packages in WESLA's shared package folder."""
+        versions = {}
+        modules = self.root / "node_modules"
+        for manifest in [*modules.glob("*/package.json"), *modules.glob("@*/*/package.json")] if modules.exists() else []:
+            try:
+                data = json.loads(manifest.read_text(encoding="utf-8"))
+                versions[data["name"]] = data["version"]
+            except (OSError, ValueError, KeyError, TypeError):
+                continue
+        return versions
 
     def installed_node(self, packages: set[str]) -> set[str]:
         return {p for p in packages if (self.root / "node_modules" / p / "package.json").exists()}
@@ -764,6 +885,59 @@ class CodeRunner:
         result["ok"] = result["exit_code"] == 0 and not result["timed_out"]
         return result
 
+    # ---------- the terminal ----------
+    def terminal_env(self) -> dict:
+        """Commands run as in a terminal with WESLA's Python environment active, so pip, python and py use it,
+        and with gem and R installing where the code runner looks. npm installs from WESLA's code folder go to
+        its shared package folder by themselves (npm looks up the folders for a package.json)."""
+        python = self.ensure_python()
+        scripts = python.parent
+        shims = self.root / "shims"
+        shims.mkdir(exist_ok=True)
+        if os.name == "nt":          # "python3" and "pip3" as on macOS and Linux
+            for name, target in (("python3.cmd", "python.exe"), ("pip3.cmd", "pip.exe")):
+                text = f'@"{scripts / target}" %*\r\n'
+                if not (shims / name).exists() or (shims / name).read_text(encoding="utf-8") != text:
+                    (shims / name).write_text(text, encoding="utf-8")
+        if not (self.root / "package.json").exists():
+            (self.root / "package.json").write_text('{"name":"wesla-code-runner","private":true}\n', encoding="utf-8")
+        (self.root / "r-lib").mkdir(exist_ok=True)
+        env = _clean_env({"VIRTUAL_ENV": str(self.python_env), "PIP_DISABLE_PIP_VERSION_CHECK": "1",
+                          "GEM_HOME": str(self.root / "gems"), "GEM_PATH": str(self.root / "gems"),
+                          "R_LIBS_USER": str(self.root / "r-lib"), "PYTHONUNBUFFERED": "1"})
+        for name in ("PYTHONHOME", "PYTHONPATH", "NoDefaultCurrentDirectoryInExePath", "MPLBACKEND", "CONDA_PREFIX"):
+            env.pop(name, None)
+        folders, seen = [], set()
+        for folder in [str(scripts), str(shims), *saved_path(), *env.get("PATH", "").split(os.pathsep)]:
+            key = os.path.normcase(folder.rstrip("\\/"))
+            if folder and key not in seen:
+                seen.add(key)
+                folders.append(folder)
+        env["PATH"] = os.pathsep.join(folders)
+        return env
+
+    def project_folder(self, files: list[dict]) -> Path:
+        """A folder holding the answer's files, where its commands run, so "pip install -r requirements.txt" or
+        "type app.py" find them. It has no package.json, so npm installs land in the shared package folder."""
+        if not files:
+            folder = self.root / "workspace"
+            folder.mkdir(parents=True, exist_ok=True)
+            return folder
+        import hashlib
+        digest = hashlib.sha1(json.dumps(sorted((f["name"], f.get("content", "")) for f in files)).encode()).hexdigest()[:12]
+        folder = self.root / "projects" / digest
+        folder.mkdir(parents=True, exist_ok=True)
+        for f in files[:MAX_FILES]:
+            name = safe_path(f["name"])
+            if Path(name).name.lower() in {"package.json", "package-lock.json", "yarn.lock", "pnpm-lock.yaml"}:
+                continue
+            path = folder / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            if not path.exists():
+                path.write_text(f.get("content", ""), encoding="utf-8")
+        os.utime(folder)
+        return folder
+
     # ---------- running ----------
     def save(self, files: list[dict]) -> tuple[str, Path, dict[str, str]]:
         if not files or len(files) > MAX_FILES:
@@ -789,6 +963,10 @@ class CodeRunner:
                 raise RunError(f"{entry} is not one of the files")
             return entry, language_of(entry)
         names = list(sources)
+        if any(language_of(n) == "html" for n in names):
+            server = serving_file(sources)       # an Express or Flask app runs the project; its pages are its pages
+            if server:
+                return server
         for preferred in ("index.html", "main.py", "app.py", "index.js", "main.js", "app.js", "server.js", "Main.java", "main.ts",
                           "index.ts", "main.c", "main.cpp", "main.go", "main.rs", "Program.cs", "index.php", "main.php", "main.rb",
                           "main.R", "main.r", "main.lua", "main.pl", "main.dart"):
@@ -841,10 +1019,11 @@ class CodeRunner:
             return {**base, "mode": "preview", "preview": f"/api/run/{run_id}/files/{entry}",
                     "stdout": "", "stderr": "", "exit_code": 0, "seconds": 0, "timed_out": False, "outputs": []}
         if language in TOOLCHAINS and not self.toolchain_ready(language):
-            return {**base, "mode": "needs", "needs": [], "toolchain": {"language": language, **TOOLCHAINS[language]}}
+            return {**base, "mode": "needs", "needs": [], "toolchain": {"language": language, **TOOLCHAINS[language],
+                                                                        "command": toolchain_command(language)}}
         needs = self.missing(language, sources)
         if needs:
-            return {**base, "mode": "needs", "needs": needs}
+            return {**base, "mode": "needs", "needs": needs, "command": install_command(language, needs), "shell": default_shell()}
         if (kind := server_kind(language, sources, entry)):
             return {**base, **self.serve(run_id, folder, sources, entry, kind)}
         before = {p for p in folder.rglob("*")}
@@ -875,6 +1054,9 @@ class CodeRunner:
                    if p.is_file() and p not in before and "target" not in p.parts and p.suffix.lower() in
                    {".png", ".jpg", ".jpeg", ".gif", ".svg", ".html", ".csv", ".txt", ".json", ".pdf"}]
         hint = ""
+        missing = [] if result.get("stopped") else missing_from_error(language, result["stderr"] + "\n" + result["stdout"])
+        if missing:
+            result.update(needs=missing, command=install_command(language, missing), shell=default_shell())
         if result.get("stopped"):
             hint = "Stopped."
         elif "EOFError" in result["stderr"] or ("NoSuchElementException" in result["stderr"] and language == "java"):
@@ -965,7 +1147,10 @@ class CodeRunner:
             time.sleep(0.4)
         alive = server.running()
         self.stop(run_id)
-        return dict(mode="run", stdout="", stderr=server.log(), exit_code=None if alive else server.process.returncode,
+        language = "javascript" if kind == "node-server" else "python"
+        missing = [] if alive else missing_from_error(language, server.log())
+        extra = dict(needs=missing, command=install_command(language, missing), shell=default_shell()) if missing else {}
+        return dict(mode="run", **extra, stdout="", stderr=server.log(), exit_code=None if alive else server.process.returncode,
                     seconds=round(time.time() - server.started, 1), timed_out=alive, outputs=[],
                     hint=("The app started but never opened a web address within a minute." if alive else
                           "The app stopped before it opened a web address. The error above says why."))
@@ -1029,7 +1214,10 @@ class CodeRunner:
 
     def cleanup(self, keep_hours: float = 48) -> None:
         cutoff = time.time() - keep_hours * 3600
-        for folder in self.runs.iterdir():
+        folders = [*self.runs.iterdir()]
+        for parent in (self.root / "terminal", self.root / "projects"):
+            folders += [*parent.iterdir()] if parent.exists() else []
+        for folder in folders:
             try:
                 if folder.is_dir() and folder.stat().st_mtime < cutoff:
                     shutil.rmtree(folder, ignore_errors=True)
@@ -1037,77 +1225,316 @@ class CodeRunner:
                 continue
 
 
-def readme_for(name: str, files: list[dict], builtins: set[str] = frozenset()) -> str:
-    """A README.md for a project zip that has none: what is in it and how to run it."""
+LANGUAGE_NAMES = {"python": "Python", "javascript": "JavaScript (Node.js)", "typescript": "TypeScript (Node.js)", "java": "Java",
+                  "c": "C", "cpp": "C++", "go": "Go", "rust": "Rust", "csharp": "C#", "php": "PHP", "ruby": "Ruby", "r": "R",
+                  "lua": "Lua", "perl": "Perl", "dart": "Dart", "sql": "SQL", "shell": "Bash", "html": "HTML"}
+_DEFAULT_PORTS = {"streamlit": 8501, "django": 8000, "uvicorn": 8000, "gradio": 7860}
+_KIND_NAMES = {".css": "Styles for the page", ".pug": "Pug template (a page the server fills in)", ".ejs": "EJS template (a page the server fills in)",
+               ".hbs": "Handlebars template", ".jinja": "Jinja template", ".sql": "Database script", ".csv": "Data",
+               ".json": "Data or settings", ".env": "Settings (keep private)", ".txt": "Text", ".yml": "Settings", ".yaml": "Settings",
+               ".toml": "Settings", ".svg": "Picture", ".md": "Notes"}
+
+
+def _first_comment(name: str, code: str) -> str:
+    """The first comment of a file, when it says what the file does in words."""
+    text = ""
+    if name.endswith(".py"):
+        try:
+            text = ast.get_docstring(ast.parse(code)) or ""
+        except SyntaxError:
+            text = ""
+    if not text:
+        for line in code.splitlines()[:8]:
+            line = line.strip()
+            if not line or line.startswith(("#!", "<!DOCTYPE", "<!doctype", "# -*-", "'use strict'", '"use strict"')):
+                continue
+            m = re.match(r"^(?:#|//+|/\*+|\*|<!--|--|;|%|')\s*(.*?)\s*(?:\*/|-->)?$", line)
+            if not m:
+                break
+            text = m[1]
+            if text:
+                break
+    if name.endswith((".html", ".htm")) and (title := re.search(r"<title>\s*([^<]{3,80}?)\s*</title>", code, re.I)):
+        return "Page: " + title[1]
+    text = text.strip().split("\n")[0].strip(" .")
+    if len(text.split()) < 3 or re.fullmatch(r"[\w./-]+\.\w+", text) or re.match(r"(?i)(?:file(?:name)?|path)\s*:", text):
+        return ""
+    return text[:110] + ("." if text[-1:].isalnum() else "")
+
+
+def _describe(name: str, code: str, entry: str, language: str) -> str:
+    base = Path(name).name.lower()
+    if name == entry:
+        start = "The page: open it in a browser." if language == "html" else "The program: start here."
+        said = _first_comment(name, code)
+        return f"{start} {said}" if said and not said.startswith("Page: ") else start
+    if base == "requirements.txt":
+        return "The Python packages it needs (pip reads this)."
+    if base == "package.json":
+        return "The Node.js packages it needs and how to start it (npm reads this)."
+    if base.startswith("test_") or base.endswith(("_test.py", ".test.js", ".spec.js")):
+        return "Tests."
+    said = _first_comment(name, code)
+    if said:
+        return said
+    ext = Path(name).suffix.lower()
+    if ext in {".js", ".mjs", ".ts"} and language == "html":
+        return "Script for the page."
+    if ext in {".html", ".htm"}:
+        return "Another page." if language == "html" else "A page the program sends to the browser."
+    if ext in {".pug", ".jade", ".ejs", ".hbs", ".handlebars", ".njk", ".mustache", ".twig", ".liquid", ".j2", ".jinja", ".jinja2"}:
+        return "A page template: the program fills it in and sends it to the browser."
+    if ext == ".css" and language != "html":
+        return "Styles for the pages."
+    lang = language_of(name)
+    return _KIND_NAMES.get(ext) or (f"{LANGUAGE_NAMES.get(lang, lang.capitalize())} code." if lang in LANGUAGE_NAMES else "Part of the project.")
+
+
+def _port(language: str, kind: str | None, sources: dict[str, str]) -> int | None:
+    if not kind:
+        return None
+    everything = "\n".join(sources.values())
+    for pattern in (r"\.listen\(\s*(\d{4,5})", r"\|\|\s*(\d{4,5})", r"\bport\s*[=:]\s*(\d{4,5})", r"\.run\([^)]*port\s*=\s*(\d{4,5})"):
+        if m := re.search(pattern, everything, re.I):
+            return int(m[1])
+    if kind == "python-server" and "flask" in everything.lower():
+        return 5000
+    return _DEFAULT_PORTS.get(kind)
+
+
+def _what_it_is(language: str, kind: str | None, sources: dict[str, str], packages: list[str]) -> str:
+    everything = "\n".join(sources.values())
+    if language == "html":
+        parts = [n for n in sources if n.endswith((".css", ".js"))]
+        return "A web page" + (" with its own styles and script" if parts else "") + ". It runs in any web browser, with nothing to install."
+    built = [p for p in packages if p.lower() in {"express", "pug", "ejs", "flask", "fastapi", "django", "streamlit", "gradio",
+                                                    "socket.io", "mongoose", "sqlalchemy", "pandas", "numpy", "matplotlib",
+                                                    "requests", "react", "koa", "hapi", "nestjs", "plotly", "scikit-learn"}]
+    with_ = (" built with " + ", ".join(built[:-1]) + (" and " if len(built) > 1 else "") + built[-1]) if built else ""
+    if kind == "streamlit":
+        return f"A Streamlit web app{with_}. It opens in your browser."
+    if kind in {"django", "gradio"}:
+        return f"A {kind.capitalize()} web app{with_}. It opens in your browser."
+    if kind == "uvicorn":
+        return f"A web API{with_}, served by Uvicorn."
+    if kind == "python-server":
+        return f"A Python web server{with_}. It opens in your browser."
+    if kind == "node-server":
+        return f"A Node.js web server{with_}. It opens in your browser."
+    name = LANGUAGE_NAMES.get(language, language.capitalize())
+    text = f"A {name} program{with_} that runs in a terminal"
+    if re.search(r"\binput\(|readline|Scanner\(|scanf|cin\s*>>|ReadLine\(|gets\b|bufio\.NewReader|read_line|readLines|io\.read", everything):
+        text += " and asks for input as it runs"
+    if "matplotlib" in packages or "plotly" in packages:
+        text += ". It draws charts"
+    return text + "."
+
+
+def project_packages(language: str, sources: dict[str, str], builtins: set[str] = frozenset()) -> tuple[list[str], str]:
+    """The packages a project needs, and where they come from."""
+    if language == "python":
+        return sorted(python_imports(sources) | requirement_names(sources), key=str.lower), "PyPI, with pip"
+    if language in {"javascript", "typescript"}:
+        declared = []
+        if "package.json" in sources:
+            try:
+                data = json.loads(sources["package.json"])
+                declared = [*data.get("dependencies", {}), *data.get("devDependencies", {})]
+            except (json.JSONDecodeError, AttributeError):
+                declared = []
+        return sorted(set(declared) | node_imports(sources, set(builtins))), "npm"
+    if language == "java":
+        return sorted({pkgs.JAVA_LIBRARIES.get(pkgs._library_key(n), "") for n in pkgs.java_imports(sources)} - {""}), "Maven Central"
+    if language == "rust":
+        return pkgs.rust_crates(sources), "crates.io, with Cargo"
+    if language == "csharp":
+        return pkgs.nuget_packages(sources), "NuGet"
+    if language == "r":
+        return pkgs.r_packages(sources), "CRAN"
+    if language == "go":
+        return sorted(go_imports(sources)), "Go modules"
+    if language == "ruby":
+        gems = set(re.findall(r"^\s*require\s+['\"]([\w-]+)['\"]", "\n".join(sources.values()), re.M)) - RUBY_STDLIB
+        return sorted(gems), "RubyGems"
+    return [], ""
+
+
+def project_extras(name: str, files: list[dict], builtins: set[str] = frozenset(), versions: dict | None = None) -> list[dict]:
+    """Package lists a project zip should have and doesn't: requirements.txt for Python, package.json for Node.js."""
+    sources = {safe_path(f["name"]): f.get("content", "") for f in files}
+    try:
+        entry, language = CodeRunner.entry_for(None, sources)
+    except RunError:
+        return []
+    packages, _ = project_packages(language, sources, builtins)
+    names = {Path(n).name.lower() for n in sources}
+    if language == "python" and packages and "requirements.txt" not in names:
+        return [{"name": "requirements.txt", "content": "\n".join(packages) + "\n"}]
+    if language in {"javascript", "typescript"} and "package.json" not in names and (packages or server_kind(language, sources, entry)):
+        code = sources.get(entry, "")
+        esm = bool(re.search(r"^\s*import\s.+\sfrom\s+['\"]|^\s*export\s", code, re.M)) and "require(" not in code
+        data = {"name": re.sub(r"[^a-z0-9-]+", "-", name.lower()).strip("-") or "wesla-project", "version": "1.0.0", "private": True,
+                "main": entry, "scripts": {"start": f"node {entry}"},
+                "dependencies": {p: (f"^{versions[p]}" if versions and versions.get(p) else "latest") for p in packages}}
+        if esm:
+            data["type"] = "module"
+        if language == "typescript":
+            data["scripts"]["start"] = f"npx tsx {entry}"
+        return [{"name": "package.json", "content": json.dumps(data, indent=2) + "\n"}]
+    return []
+
+
+def readme_for(name: str, files: list[dict], builtins: set[str] = frozenset(), overview: str = "", request: str = "") -> str:
+    """A README.md for a project zip that has none: what the project is and does, its files, what it needs,
+    and the commands to install its packages and run it, on Windows and on macOS or Linux."""
     sources = {safe_path(f["name"]): f.get("content", "") for f in files}
     title = name.replace("-", " ").strip().title() or "Project"
-    lines = [f"# {title}", "", "Made with WESLA.", "", "## Files", ""]
-    lines += [f"- `{n}`" for n in sorted(sources)]
     try:
         entry, language = CodeRunner.entry_for(None, sources)
     except RunError:
         entry, language = "", ""
-    steps = []
     kind = server_kind(language, sources, entry) if entry else None
+    packages, source = project_packages(language, sources, builtins) if entry else ([], "")
+    names = {Path(n).name.lower() for n in sources}
+    lines = [f"# {title}", ""]
+    overview = re.sub(r"\n{3,}", "\n\n", (overview or "").strip()) or (_first_comment(entry, sources[entry]) if entry else "")
+    if overview:
+        lines += [overview, ""]
+    if entry:
+        lines += ["## What it is", "", _what_it_is(language, kind, sources, packages)]
+        if request.strip():
+            lines += ["", f"Made by WESLA for this request: \"{' '.join(request.split())[:300]}\""]
+        lines.append("")
+    lines += ["## Files", "", "| File | What it is |", "| --- | --- |"]
+    lines += [f"| `{n}` | {_describe(n, sources[n], entry, language).replace('|', '/')} |" for n in sorted(sources, key=lambda n: (n != entry, n.lower()))]
+    lines.append("")
+
+    need, install, run, after = [], [], [], ""
+    py_win, py_nix = "python", "python3"
     if language == "html":
-        steps = [f"Open `{entry}` in a web browser (double-click it). Keep all files in the same folder."]
+        need = ["A web browser. Nothing else to install."]
+        run = [f"Open `{entry}` in a web browser (double-click it). Keep all the files in the same folder."]
     elif language == "python":
-        packages = sorted(python_imports(sources))
-        steps.append("Install Python 3.10 or newer from https://www.python.org/downloads/")
+        need = ["Python 3.10 or newer: https://www.python.org/downloads/"]
         if packages:
-            steps.append("Install the packages: `pip install " + " ".join(packages) + "`")
-        steps.append({"streamlit": f"Run: `streamlit run {entry}`", "django": f"Run: `python {entry} runserver`",
-                      "uvicorn": f"Run: `uvicorn {entry[:-3].replace('/', '.')}:app --reload`"}.get(kind, f"Run: `python {entry}`"))
+            install = [("Windows (PowerShell)", "powershell", [f"{py_win} -m venv .venv", r".venv\Scripts\Activate.ps1",
+                                                             "pip install " + " ".join(packages)]),
+                       ("macOS or Linux (Terminal)", "bash", [f"{py_nix} -m venv .venv", "source .venv/bin/activate",
+                                                              "pip install " + " ".join(packages)])]
+        command = {"streamlit": f"streamlit run {entry}", "django": f"python {entry} runserver",
+                   "uvicorn": f"uvicorn {entry[:-3].replace('/', '.')}:app --reload"}.get(kind, f"python {entry}")
+        run = [command]
     elif language in {"javascript", "typescript"}:
-        packages = sorted(node_imports(sources, set(builtins)))
-        steps.append("Install Node.js 22 or newer from https://nodejs.org/")
-        if "package.json" in sources:
-            steps.append("Install the packages: `npm install`")
-        elif packages:
-            steps.append("Install the packages: `npm install " + " ".join(packages) + "`")
-        steps.append(f"Run: `node {entry}`")
+        need = ["Node.js 22 or newer (it comes with npm): https://nodejs.org/"]
+        if packages:
+            install = [("Windows, macOS or Linux", "bash", ["npm install"])]
+            after = ("`npm install` installs the packages listed in `package.json`: " + ", ".join(f"`{p}`" for p in packages) +
+                     ". To install them by name instead: `npm install " + " ".join(packages) + "`.")
+        run = [f"npx tsx {entry}" if language == "typescript" else f"node {entry}"]
     elif language == "java":
+        need = ["A JDK, Java 17 or newer: https://adoptium.net/"]
         cls = Path(entry).stem
-        libs = sorted({pkgs.JAVA_LIBRARIES.get(pkgs._library_key(n), "") for n in pkgs.java_imports(sources)} - {""})
-        steps = ["Install a JDK (Java 17 or newer) from https://adoptium.net/"]
-        if libs:
-            steps.append("Download these libraries' jars from Maven Central (https://central.sonatype.com) into a `libs` folder: "
-                         + ", ".join(f"`{x}`" for x in libs))
-            steps += ["Compile: `javac -cp \".;libs/*\" *.java`", f"Run: `java -cp \".;libs/*\" {cls}`"]
+        if packages:
+            need.append("These libraries' .jar files from Maven Central (https://central.sonatype.com), in a `libs` folder: " +
+                        ", ".join(f"`{x}`" for x in packages))
+            run = ['javac -cp ".;libs/*" *.java', f'java -cp ".;libs/*" {cls}']
+            after = "On macOS or Linux, write `\".:libs/*\"` instead of `\".;libs/*\"`."
         else:
-            steps += ["Compile: `javac *.java`", f"Run: `java {cls}`"]
+            run = ["javac *.java", f"java {cls}"]
     elif language in {"c", "cpp"}:
         compiler = "gcc" if language == "c" else "g++"
-        steps = [f"Install a compiler ({compiler}).", f"Compile: `{compiler} {entry} -o program`", "Run: `./program`"]
+        need = [f"A C{'++' if language == 'cpp' else ''} compiler ({compiler}). On Windows: `winget install BrechtSanders.WinLibs.POSIX.UCRT`"]
+        run = [f"{compiler} {' '.join(n for n in sources if n.endswith(('.c', '.cpp', '.cc')))} -o program", "./program"]
     elif language == "go":
-        steps = ["Install Go from https://go.dev/dl/", f"Run: `go run {entry}`"]
+        need = ["Go: https://go.dev/dl/"]
+        if packages:
+            install = [("Windows, macOS or Linux", "bash", ["go mod init program", "go mod tidy"])]
+        run = [f"go run {entry}" if not packages else "go run ."]
     elif language == "rust":
-        crates = pkgs.rust_crates(sources)
-        steps = ["Install Rust from https://rustup.rs/"] + (
-            ["Make a project: `cargo new program`, put the code in `src/main.rs`, and add to `Cargo.toml` under "
-             "[dependencies]: " + ", ".join(f'`{c} = "*"`' for c in crates), "Run: `cargo run`"] if crates else
-            [f"Run: `rustc {entry} -o program` then `./program`"])
+        need = ["Rust: https://rustup.rs/"]
+        if packages:
+            install = [("Windows, macOS or Linux", "bash", ["cargo new program", "cd program", *[f"cargo add {c}" for c in packages]])]
+            after = "Then put the code in `program/src/main.rs`."
+            run = ["cargo run"]
+        else:
+            run = [f"rustc {entry} -o program", "./program"]
     elif language == "csharp":
-        steps = ["Install the .NET SDK from https://dotnet.microsoft.com/download", "Run: `dotnet new console -o program`, "
-                 f"copy `{entry}` over `Program.cs`, then `dotnet run`"] + [f"Add packages: `dotnet add package {p}`" for p in pkgs.nuget_packages(sources)]
+        need = ["The .NET SDK: https://dotnet.microsoft.com/download"]
+        install = [("Windows, macOS or Linux", "bash", ["dotnet new console -o program", "cd program",
+                                                       *[f"dotnet add package {p}" for p in packages]])]
+        after = f"Then copy `{entry}` over `program/Program.cs`."
+        run = ["dotnet run"]
     elif language == "php":
-        steps = ["Install PHP from https://windows.php.net/download/", f"Run: `php {entry}`"]
+        need, run = ["PHP: https://www.php.net/downloads"], [f"php {entry}"]
     elif language == "ruby":
-        steps = ["Install Ruby from https://rubyinstaller.org/", f"Run: `ruby {entry}`"]
+        need = ["Ruby: https://www.ruby-lang.org/en/downloads/"]
+        if packages:
+            install = [("Windows, macOS or Linux", "bash", ["gem install " + " ".join(packages)])]
+        run = [f"ruby {entry}"]
     elif language == "r":
-        packages = pkgs.r_packages(sources)
-        steps = ["Install R from https://cran.r-project.org/"] + (
-            [f"Install the packages in R: `install.packages(c({', '.join(repr(p) for p in packages)}))`"] if packages else []) + [f"Run: `Rscript {entry}`"]
+        need = ["R: https://cran.r-project.org/"]
+        if packages:
+            names_r = ", ".join(f"'{p}'" for p in packages)
+            install = [("Windows, macOS or Linux", "bash", [f"Rscript -e \"install.packages(c({names_r}), repos = 'https://cloud.r-project.org')\""])]
+        run = [f"Rscript {entry}"]
     elif language in {"lua", "perl", "dart"}:
-        url = {"lua": "https://www.lua.org/download.html", "perl": "https://strawberryperl.com/", "dart": "https://dart.dev/get-dart"}[language]
-        steps = [f"Install {language.capitalize()} from {url}", f"Run: `{language} {entry}`"]
+        url = {"lua": "https://www.lua.org/download.html", "perl": "https://www.perl.org/get.html", "dart": "https://dart.dev/get-dart"}[language]
+        need, run = [f"{language.capitalize()}: {url}"], [f"{language} {entry}"]
     elif language == "sql":
-        steps = ["Install SQLite from https://sqlite.org/download.html (or use any SQL database)",
-                 f"Run: `sqlite3 database.db < {entry}`"]
+        need, run = ["SQLite: https://sqlite.org/download.html (or any SQL database)"], [f"sqlite3 database.db < {entry}"]
     elif language == "shell":
-        steps = ["On Windows, use Git Bash (https://git-scm.com/), or WSL", f"Run: `bash {entry}`"]
-    if kind:
-        steps.append("It starts a web app; open the address it prints (for example http://localhost:8501) in your browser.")
-    if steps:
-        lines += ["", "## How to run", ""] + [f"{i}. {s}" for i, s in enumerate(steps, 1)]
+        need, run = ["Bash: on Windows it comes with Git (https://git-scm.com/download/win), or use WSL"], [f"bash {entry}"]
+
+    if need:
+        lines += ["## What you need", ""] + [f"- {x}" for x in need]
+        if packages:
+            lines.append(f"- {'This package' if len(packages) == 1 else 'These packages'} (from {source}): " +
+                         ", ".join(f"`{p}`" for p in packages))
+        elif language in {"python", "javascript", "typescript"}:
+            lines.append("- No extra packages: it uses only what comes with " + ("Python." if language == "python" else "Node.js."))
+        lines.append("")
+    if install:
+        lines += ["## Install the packages", "", "Open a terminal in this folder, then:", ""]
+        for where, fence, commands in install:
+            if len(install) > 1:
+                lines += [f"{where}:", ""]
+            lines += [f"```{fence}", *commands, "```", ""]
+        if language == "python":
+            lines += ["The first two lines make a private Python environment for this project, so its packages don't mix "
+                      "with others. Skip them to install the packages for your whole computer instead.", ""]
+            if "requirements.txt" in names:
+                lines += ["The packages are also listed in `requirements.txt`, so `pip install -r requirements.txt` "
+                          "installs them too.", ""]
+        if after and language != "java":
+            lines += [after, ""]
+    if run:
+        lines += ["## Run it", ""]
+        if language == "html":
+            lines += [run[0], ""]
+        else:
+            lines += ["In the same terminal, in this folder:" if install else "Open a terminal in this folder, then:", "",
+                      "```bash", *run, "```", ""]
+            if language == "python":
+                lines += [f"On macOS or Linux, type `{py_nix}` where it says `python`" + (" (or activate the environment first)." if packages else "."), ""]
+            if language == "java" and after:
+                lines += [after, ""]
+        port = _port(language, kind, sources)
+        if port:
+            lines += [f"It starts a web server. Open http://localhost:{port} in your browser, and press Ctrl+C in the terminal to stop it.", ""]
+    lines += ["---", "", "Made with [WESLA](https://github.com/Ashraf439/wesla)."]
     return "\n".join(lines) + "\n"
+
+
+def readme_install_section(text: str, files: list[dict], builtins: set[str] = frozenset()) -> str:
+    """A README the answer wrote, with the packages and install commands added when it doesn't mention them."""
+    sources = {safe_path(f["name"]): f.get("content", "") for f in files}
+    try:
+        _, language = CodeRunner.entry_for(None, sources)
+    except RunError:
+        return text
+    packages, source = project_packages(language, sources, builtins)
+    command = install_command(language, packages)
+    if not packages or not command or re.search(r"\b(?:pip3?|npm|yarn|pnpm|gem|install\.packages)\b[^\n]*\binstall\b|requirements\.txt", text, re.I):
+        return text
+    return (text.rstrip() + "\n\n## Install the packages\n\nIt needs " + ", ".join(f"`{p}`" for p in packages) +
+            f" (from {source}). Open a terminal in this folder, then:\n\n```bash\n{command}\n```\n")

@@ -426,7 +426,9 @@ class WESLA:
                      "support": vc.supporting_domains, "blocked": vc.blocked} for vc in verified]
             from .skills import answer_guide
             guide, used_skills = answer_guide(query)
-            msgs = build_messages(query, ctx, history, persona=(persona_for(dom, query) + "\n\n" + guide).strip())
+            from .codegen import command_rules, wants_commands
+            commands = command_rules() if wants_commands(original) or wants_commands(query) else ""
+            msgs = build_messages(query, ctx, history, persona="\n\n".join(x for x in (persona_for(dom, query), guide, commands) if x).strip())
             if used_skills:
                 log.info("skills: %s", ", ".join(used_skills))
                 debug["skills"] = used_skills

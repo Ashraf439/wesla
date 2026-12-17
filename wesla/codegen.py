@@ -6,6 +6,7 @@ download as a project zip.
 """
 from __future__ import annotations
 
+import platform
 import re
 
 _VERB = r"(?:write|create|make|build|generate|code|develop|implement|design|program|give me|show me|need|want|can you (?:make|write|build|create))"
@@ -29,12 +30,55 @@ Rules:
 - A web page is index.html plus style.css and script.js in the same folder, linked with relative paths (<link rel="stylesheet" href="style.css"> and <script src="script.js"></script>). Make it look good: a clear layout, pleasant colours and spacing, and it should work on a phone too.
 - Programs that read input should print a short prompt first. Python and JavaScript programs should run with no setup beyond the packages they import.
 - No placeholders, no "add your code here", no TODOs, no "..." in code. Every file must be complete.
-- For a project with several files, add a README.md that says how to run it.
+- Packages: when the code needs packages that don't come with the language, put the commands that install them in their own fenced block BEFORE the code, tagged ```{shell}, one command per line, for example pip install flask requests or npm install express pug. Only install commands there: no mkdir, cd, npm init, virtual environment or activate steps.
+- After the code, put the command that starts the program in its own fenced block tagged ```{shell}, for example python main.py, node app.js or streamlit run app.py.
+- WESLA shows a Run button on those command blocks and runs them on the user's computer ({system}), so write commands that work in {shell_name} there.
+- For a project with several files, add a README.md that says what the project does, the packages it needs, the commands to install them and the command to run it.
 - Before the code, one or two sentences on what you built. After the code, at most three short lines on how to use it.
 - When the user asks to change earlier code, send every changed file in full again.
 - React, Vue or Tailwind web pages (unless the user asks for a build setup such as Vite or create-react-app): write ONE index.html that loads them from a CDN so it opens directly in a browser:
   <script src="https://cdn.tailwindcss.com"></script>, <script src="https://unpkg.com/react@18/umd/react.production.min.js"></script>, <script src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>, <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>, then the components in <script type="text/babel"> ... ReactDOM.createRoot(document.getElementById("root")).render(<App />);</script>. Load each library once.
+- Node.js web servers (Express): handle GET / so the home page opens, read forms with app.use(express.urlencoded({ extended: true })), keep templates in views/ with app.set("view engine", "pug") (or ejs), keep CSS and pictures in public/ served with express.static, and listen on process.env.PORT || 3000.
 - Python: use io.StringIO (pandas has no pd.compat.StringIO). Give every variable a value before any if/try that might skip it (for example data = None, then check it). Streamlit apps run with "streamlit run main.py"; read input with st.text_input, st.number_input, st.file_uploader or st.text_area, and show results with st.write, st.dataframe or st.line_chart."""
+
+
+def shell() -> tuple[str, str, str]:
+    """(fence tag, shell name, system) for commands on this computer."""
+    system = platform.system()
+    if system == "Windows":
+        return "powershell", "PowerShell", "Windows"
+    return "bash", "the Terminal", "macOS" if system == "Darwin" else "Linux"
+
+
+def system_prompt() -> str:
+    tag, name, system = shell()
+    return SYSTEM.replace("{shell}", tag).replace("{shell_name}", name).replace("{system}", system)
+
+
+# Questions whose answer is commands to type: "check my RAM from cmd", "how do I install node", "flush dns"
+_COMMANDS = re.compile(
+    r"\b(?:cmd|command prompt|powershell|terminal|command line|commands?|cli|shell|bash|winget|choco|pip|npm|"
+    r"install|uninstall|upgrade|update (?:python|node|pip|npm|windows|drivers?)|"
+    r"(?:check|see|find|show|test|monitor|measure)\s+(?:my|the|this)?\s*(?:system|computer|pc|laptop|ram|memory|cpu|processor|gpu|"
+    r"graphics|disk|drive|storage|ssd|battery|ip|network|wi-?fi|internet|speed|performance|temperature|uptime|ports?|processes|"
+    r"windows version|os version|specs?)|system (?:info|information|performance|specs?)|ip address|mac address|disk space|"
+    r"free space|task manager|running (?:processes|programs|apps)|open ports?|ping|traceroute|tracert|nslookup|flush ?dns|"
+    r"environment variables?|path variable|clear (?:the )?cache|kill (?:a )?process|scheduled task|services?\b)", re.I)
+
+
+def wants_commands(text: str) -> bool:
+    return bool(_COMMANDS.search(text or ""))
+
+
+def command_rules() -> str:
+    """How to write commands in an answer, so they show with a Run button and run on this computer."""
+    tag, name, system = shell()
+    other = ("Use ```cmd instead only for Command Prompt commands (they use %VARIABLES% or dir /s). "
+             if system == "Windows" else "")
+    return (f"When the answer has commands to type, put them in a fenced code block tagged with their shell: ```{tag} for "
+            f"{name} on this computer, which runs {system}. {other}Write commands that work on {system}. Put only the commands "
+            "in the block, one per line, with no prompt (no PS> or $) and no example output, and explain them in the text. "
+            "WESLA shows a Run button on these blocks and runs them right here, showing their output.")
 
 
 def repair(text: str) -> tuple[str, list[str]]:
@@ -87,7 +131,7 @@ def messages(question: str, history: list[tuple[str, str]], guide: str = "") -> 
     guide is the skill guidance for this request (skills.coding_guide), added to the system prompt."""
     turns = list(history)[-6:]
     last_code = max((i for i, (role, text) in enumerate(turns) if role == "assistant" and has_code(text)), default=-1)
-    out = [{"role": "system", "content": SYSTEM + ("\n\n" + guide if guide else "")}]
+    out = [{"role": "system", "content": system_prompt() + ("\n\n" + guide if guide else "")}]
     for i, (role, text) in enumerate(turns):
         limit = 9000 if i == last_code else 600
         out.append({"role": role, "content": text if len(text) <= limit else text[:limit] + "\n…"})
