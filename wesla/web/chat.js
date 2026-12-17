@@ -1262,7 +1262,7 @@ $("memory-next").onclick = () => { memoryOffset += 20; loadMemory(); };
 
 function showPage() {
   const page = location.hash.slice(1);
-  const pages = ["settings", "artifacts", "memory", "setup"];
+  const pages = ["settings", "artifacts", "memory", "setup", "news"];
   document.body.classList.toggle("settings-open", pages.includes(page));
   for (const name of pages) $(name).hidden = name !== page;
   document.title = pages.includes(page) ? $(page+"-heading").textContent + " · WESLA" : "Wesla · Chat";

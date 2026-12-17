@@ -1264,5 +1264,10 @@ def serve(agent, demo, port):
         return Response(data, media_type=mime)
 
     gr.mount_gradio_app(app, demo, path="/tools", show_error=True, footer_links=[])
-    uvicorn.run(app, host="127.0.0.1", port=port)
+    from .news import install
+    news = install(app, agent.cfg.data_dir)
+    try:
+        uvicorn.run(app, host="127.0.0.1", port=port)
+    finally:
+        news.stop.set()
 
