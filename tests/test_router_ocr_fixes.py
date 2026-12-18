@@ -39,10 +39,22 @@ def test_ocr_timeout_returns_empty_text(monkeypatch):
 
 def test_ocr_engine_failure_returns_empty_text(monkeypatch):
     def broken():
-        raise ImportError("rapidocr_onnxruntime is not installed")
+        raise ImportError("rapidocr is not installed")
 
     monkeypatch.setattr(sys, "platform", "linux")
     monkeypatch.setattr(visual, "ocr_engine", broken)
+    assert visual.read_text(b"png") == ""
+
+
+def test_ocr_reads_rapidocr_lines(monkeypatch):
+    class Output:                              # what rapidocr 3 returns: one entry per text box
+        def __init__(self, txts):
+            self.txts = txts
+
+    monkeypatch.setattr(sys, "platform", "linux")
+    monkeypatch.setattr(visual, "ocr_engine", lambda: lambda png: Output(("Invoice total 1250", "Paid on 18 December")))
+    assert visual.read_text(b"png") == "Invoice total 1250\nPaid on 18 December"
+    monkeypatch.setattr(visual, "ocr_engine", lambda: lambda png: Output(None))   # a page with no text
     assert visual.read_text(b"png") == ""
 
 

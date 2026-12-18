@@ -244,7 +244,7 @@ def decode(audio: bytes) -> np.ndarray:
             raise SpeechError("Dictation needs ffmpeg. Install it with: winget install Gyan.FFmpeg")
     run = subprocess.run([ffmpeg, "-hide_banner", "-loglevel", "error", "-i", "pipe:0",
                           "-ac", "1", "-ar", str(RATE), "-f", "f32le", "pipe:1"],
-                         input=audio, capture_output=True, timeout=60)
+                         input=audio, capture_output=True, timeout=60, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
     if run.returncode != 0:
         raise SpeechError("The recording could not be read. Try again.")
     return np.frombuffer(run.stdout, dtype=np.float32)

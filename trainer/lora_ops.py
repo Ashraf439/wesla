@@ -195,8 +195,10 @@ def train_lora(model, tok, texts: list[str], *, ewc: dict | None, lam: float, fr
     opt = torch.optim.AdamW(params, lr=lr, weight_decay=0.0)
     scaler = torch.amp.GradScaler(enabled=device == "cuda")
     model.train()
-    if hasattr(model, "gradient_checkpointing_enable"):
-        model.gradient_checkpointing_enable()
+    # transformers 5 renamed gradient_checkpointing_enable (removed in 6); older ones (Kaggle) only have the old name
+    checkpointing = getattr(model, "activation_checkpointing_enable", None) or getattr(model, "gradient_checkpointing_enable", None)
+    if checkpointing:
+        checkpointing()
         model.enable_input_require_grads()
     step, hist = 0, []
     for ep in range(epochs):
@@ -220,7 +222,7 @@ def train_lora(model, tok, texts: list[str], *, ewc: dict | None, lam: float, fr
                 scaler.update()
                 opt.zero_grad(set_to_none=True)
                 step += 1
-            hist.append((float(ce), float(pen)))
+            hist.append((float(ce.detach()), float(pen.detach() if torch.is_tensor(pen) else pen)))  # numbers for the log only
         ce_m = sum(h[0] for h in hist[-50:]) / max(1, len(hist[-50:]))
         log(f"  epoch {ep + 1}/{epochs}  ce={ce_m:.3f}  ewc={hist[-1][1]:.4f}")
     opt.zero_grad(set_to_none=True)

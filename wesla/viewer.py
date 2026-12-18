@@ -73,7 +73,7 @@ def _libreoffice_pdf(source: Path, out: Path) -> bool:
         return False
     try:
         subprocess.run([soffice, "--headless", "--convert-to", "pdf", "--outdir", str(out.parent), str(source)],
-                       capture_output=True, timeout=180)
+                       capture_output=True, timeout=180, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
     except (OSError, subprocess.TimeoutExpired):
         return False
     made = out.parent / (source.stem + ".pdf")

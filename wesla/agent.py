@@ -337,7 +337,13 @@ class WESLA:
 
         if rd.route == Route.PARAMETRIC and rd.draft is not None:
             debug["generator"] = f"{rd.draft.provider}:{rd.draft.model}"
-            text, contexts, sources = rd.draft.text, [], []
+            draft = rd.draft
+            if draft.truncated and rd.draft_messages and hasattr(self.llm, "finish"):
+                checkpoint("Finishing the answer")
+                with stage(log, "finish answer"):
+                    draft = self.llm.finish(rd.draft_messages, draft, model=model, max_tokens=self.cfg.llm.max_tokens,
+                                            temperature=self.cfg.llm.temperature)
+            text, contexts, sources = draft.text, [], []
         else:
             ctx: list[tuple[str, str]] = []
             sources: list[str] = []
@@ -460,6 +466,9 @@ class WESLA:
                 with stage(log, "generate answer", model=model, contexts=len(ctx)), answer_output(not (research_query and not sources)):
                     gen = self.llm.chat(msgs, model=model, max_tokens=token_limit,
                                         temperature=self.cfg.llm.temperature)
+                    if gen.truncated and token_limit >= self.cfg.llm.max_tokens and hasattr(self.llm, "finish"):
+                        gen = self.llm.finish(msgs, gen, model=model, max_tokens=token_limit,
+                                              temperature=self.cfg.llm.temperature)
                 for e in self.llm.last_errors:
                     log.warning("LLM provider error (fell back): %s", e)
                 log.info("generated %d chars with %s:%s", len(gen.text), gen.provider, gen.model)

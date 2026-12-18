@@ -503,7 +503,7 @@ def _clean_env(extra: dict | None = None) -> dict:
 
 def _kill(process: subprocess.Popen) -> None:
     if os.name == "nt":
-        subprocess.run(["taskkill", "/T", "/F", "/PID", str(process.pid)], capture_output=True)
+        subprocess.run(["taskkill", "/T", "/F", "/PID", str(process.pid)], capture_output=True, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
     else:
         process.kill()
 
@@ -619,7 +619,7 @@ class CodeRunner:
             names = []
             if node:
                 run = subprocess.run([node, "-p", "JSON.stringify(require('module').builtinModules)"],
-                                     capture_output=True, timeout=20)
+                                     capture_output=True, timeout=20, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
                 names = json.loads(run.stdout or b"[]")
             self._node_builtins = set(names)
         return self._node_builtins
@@ -639,7 +639,8 @@ class CodeRunner:
         script = ("import json,sys\nfrom importlib.metadata import distribution\nok=[]\n"
                   "for n in json.loads(sys.argv[1]):\n    try: distribution(n); ok.append(n)\n    except Exception: pass\n"
                   "print(json.dumps(ok))")
-        run = subprocess.run([str(self.python), "-c", script, json.dumps(sorted(packages))], capture_output=True, timeout=60)
+        run = subprocess.run([str(self.python), "-c", script, json.dumps(sorted(packages))], capture_output=True, timeout=60,
+                             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
         try:
             return set(json.loads(run.stdout or b"[]"))
         except json.JSONDecodeError:
@@ -736,7 +737,8 @@ class CodeRunner:
             env = self._tool_env(tool, {"DOTNET_CLI_TELEMETRY_OPTOUT": "1", "DOTNET_NOLOGO": "1",
                                         "DOTNET_SKIP_FIRST_TIME_EXPERIENCE": "1", "NUGET_PACKAGES": str(nuget)})
             if not any(n.endswith(".csproj") for n in sources):
-                version = re.search(r"^(\d+)\.", subprocess.run([tool, "--version"], capture_output=True, text=True).stdout or "9.")
+                version = re.search(r"^(\d+)\.", subprocess.run([tool, "--version"], capture_output=True, text=True,
+                                                               creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0)).stdout or "9.")
                 refs = "".join(f'<PackageReference Include="{p}" Version="{pkgs.nuget_version(nuget, p) or "*"}" />'
                                for p in pkgs.nuget_packages(sources))
                 (folder / "program.csproj").write_text(
@@ -849,7 +851,8 @@ class CodeRunner:
                 raise RunError("The .NET SDK isn't installed yet")
             fetch = self.root / "nuget-fetch"
             fetch.mkdir(parents=True, exist_ok=True)
-            version = re.search(r"^(\d+)\.", subprocess.run([dotnet, "--version"], capture_output=True, text=True).stdout or "9.")
+            version = re.search(r"^(\d+)\.", subprocess.run([dotnet, "--version"], capture_output=True, text=True,
+                                                           creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0)).stdout or "9.")
             refs = "".join(f'<PackageReference Include="{p}" Version="*" />' for p in packages)
             (fetch / "fetch.csproj").write_text(
                 f'<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><TargetFramework>net{version[1] if version else 9}.0'
@@ -1200,7 +1203,7 @@ class CodeRunner:
         dotnet = shutil.which("dotnet")
         if not dotnet:
             return False
-        run = subprocess.run([dotnet, "--list-sdks"], capture_output=True, timeout=20)
+        run = subprocess.run([dotnet, "--list-sdks"], capture_output=True, timeout=20, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
         return bool(run.stdout.strip())
 
     def file(self, run_id: str, name: str) -> Path:

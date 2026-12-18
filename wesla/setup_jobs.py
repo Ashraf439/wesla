@@ -227,7 +227,7 @@ def install_ollama() -> Job:
             job.message = "Installing Ollama with winget (about 1 GB)… Windows may ask you to allow it."
             run = subprocess.run([winget, "install", "--id", "Ollama.Ollama", "--exact", "--silent", "--disable-interactivity",
                                   "--accept-package-agreements", "--accept-source-agreements"], capture_output=True, text=True,
-                                 timeout=1800)
+                                 timeout=1800, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
             if run.returncode != 0 and not ollama_exe():
                 raise RuntimeError((run.stdout + run.stderr)[-400:] or "winget couldn't install Ollama")
         else:

@@ -954,7 +954,9 @@ def serve(agent, demo, port):
         # a follow-up ("make the button blue") keeps the design system of the request that started the project
         first = next((t.text for t in q.history if t.role == "user" and codegen.is_code_request(t.text)), "")
         guide, used = skills.coding_guide(q.text if not first or len(q.text.split()) > 12 else first + "\n" + q.text)
-        checkpoint(f"Writing the code with {model}" + (f", using skills: {', '.join(used)}" if used else ""))
+        # no model chosen means the provider falls back to the default one: name that one, never "None"
+        shown = model or getattr(agent.llm.local(), "model", None) or agent.cfg.llm.ollama_model
+        checkpoint(f"Writing the code with {shown}" + (f", using skills: {', '.join(used)}" if used else ""))
         messages = codegen.messages(q.text, [(t.role, t.text) for t in q.history], guide)
         with answer_output():
             g = provider.chat(messages, model=model, max_tokens=3500, temperature=0.2, num_ctx=8192, stop_on_loop=True)
@@ -1263,11 +1265,21 @@ def serve(agent, demo, port):
         data, mime = export_file(d)
         return Response(data, media_type=mime)
 
+    server = uvicorn.Server(uvicorn.Config(app, host="127.0.0.1", port=port))
+
+    @app.post("/api/quit")
+    def quit_wesla(request: Request):
+        """Stop WESLA. It may run with no window, so the page is where it is closed."""
+        from_this_page(request)
+        get_logger("app").info("quit from the page")
+        server.should_exit = True
+        return {"ok": True}
+
     gr.mount_gradio_app(app, demo, path="/tools", show_error=True, footer_links=[])
     from .news import install
     news = install(app, agent.cfg.data_dir)
     try:
-        uvicorn.run(app, host="127.0.0.1", port=port)
+        server.run()
     finally:
         news.stop.set()
 

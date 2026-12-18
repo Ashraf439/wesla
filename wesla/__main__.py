@@ -9,6 +9,7 @@
   python -m wesla stats
   python -m wesla recheck-queue        # re-judge queued items; retract what no longer qualifies
   python -m wesla push-queue           # upload the training queue to the HF dataset repo
+  wesla train                          # train on this computer's NVIDIA GPU (sets itself up the first time)
   python -m wesla sync runs/wesla      # apply a trainer run (columns.json + trained.json)
   python -m wesla prune                # evict decayed, unused LTM items
   python -m wesla demo                 # fully offline demo with canned web results
@@ -59,7 +60,8 @@ def _open_browser(port: int, wait: bool = True) -> None:
                 break
             time.sleep(0.5)
         url = f"http://127.0.0.1:{port}/"
-        print(f"WESLA is running: {url}  (press Ctrl+C here to stop it)")
+        if wait:                          # this copy is the server, so Ctrl+C here does stop it
+            print(f"WESLA is running: {url}  (press Ctrl+C here to stop it)")
         webbrowser.open(url)
     threading.Thread(target=go, daemon=True).start() if wait else go()
 
@@ -97,7 +99,94 @@ def _scan() -> int:
     return 0
 
 
+def _no_console() -> None:
+    """Started with no window (pythonw, the Start menu shortcut): there is nowhere to print, so
+    printed lines go nowhere instead of failing. The log file still records everything."""
+    import os
+    if sys.stdout is None:
+        sys.stdout = open(os.devnull, "w", encoding="utf-8")
+    if sys.stderr is None:
+        sys.stderr = open(os.devnull, "w", encoding="utf-8")
+
+
+SHELLS = {"powershell.exe", "pwsh.exe", "bash.exe", "sh.exe", "zsh.exe", "wsl.exe", "nu.exe", "fish.exe"}
+
+
+def _console_is_own() -> bool:
+    """True when nothing but WESLA's own launcher uses this console: Start-WESLA.cmd was
+    double-clicked, so its window exists only for WESLA. False inside a terminal you opened."""
+    if sys.platform != "win32":
+        return False
+    import ctypes
+    try:
+        import psutil
+        ids = (ctypes.c_uint * 64)()
+        count = ctypes.windll.kernel32.GetConsoleProcessList(ids, 64)
+        names = []
+        for pid in ids[:min(count, 64)]:
+            try:
+                names.append(psutil.Process(pid).name().lower())
+            except psutil.Error:
+                pass
+    except Exception:
+        return False
+    # a prompt you typed into is a shell, or a second cmd.exe besides the one running Start-WESLA.cmd
+    return bool(names) and not (SHELLS & set(names)) and names.count("cmd.exe") <= 1
+
+
+def _restart_without_window(argv) -> bool:
+    """Start WESLA again with pythonw (no window) and let this copy, and its window, close."""
+    import subprocess
+    from pathlib import Path
+    pythonw = Path(sys.executable).with_name("pythonw.exe")
+    if not pythonw.exists():
+        return False
+    args = [a for a in (sys.argv[1:] if argv is None else argv) if a != "--hide-own-window"]
+    flags = getattr(subprocess, "DETACHED_PROCESS", 0) | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
+    subprocess.Popen([str(pythonw), "-m", "wesla", *args], creationflags=flags, close_fds=True,
+                     stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    return True
+
+
+def _follow_log(path, port: int, lines: int = 15) -> int:
+    """Show a WESLA that is already running (with no window) by printing its log as it grows.
+    Ctrl+C stops showing the log; WESLA itself keeps running."""
+    import time
+    from pathlib import Path
+    path = Path(path)
+    print("Showing its log here. Ctrl+C stops showing it; WESLA keeps running. Quit Wesla in its sidebar stops WESLA.\n")
+    try:
+        with open(path, encoding="utf-8", errors="replace") as fh:
+            print("".join(fh.readlines()[-lines:]), end="", flush=True)
+            last_check = time.monotonic()
+            while True:
+                line = fh.readline()
+                if line:
+                    print(line, end="", flush=True)
+                    continue
+                if path.stat().st_size < fh.tell():      # the log was started over
+                    fh.seek(0)
+                if time.monotonic() - last_check > 5:
+                    last_check = time.monotonic()
+                    if not _already_running(port):
+                        print("\nWESLA has stopped.")
+                        return 0
+                time.sleep(0.4)
+    except KeyboardInterrupt:
+        print("\nStopped showing the log. WESLA is still running.")
+    except OSError as e:
+        print(f"Can't read the log ({e}). It is in {path}")
+    return 0
+
+
 def main(argv=None) -> int:
+    _no_console()
+    args_in = sys.argv[1:] if argv is None else list(argv)
+    if "--hide-own-window" in args_in:
+        # Start-WESLA.cmd: inside a terminal, stay and show the log there; double-clicked, hide the window
+        if _console_is_own() and _restart_without_window(argv):
+            return 0
+        argv = [a for a in args_in if a != "--hide-own-window"]
     ap = argparse.ArgumentParser(prog="wesla", description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--config", default=None)
@@ -113,6 +202,12 @@ def main(argv=None) -> int:
     p = sub.add_parser("recheck-queue"); p.add_argument("--dry-run", action="store_true")
     sub.add_parser("push-queue")
     p = sub.add_parser("sync"); p.add_argument("run_dir")
+    p = sub.add_parser("train", help="train WESLA's adapters on this computer's NVIDIA GPU (sets itself up the first time)")
+    p.add_argument("--setup-only", action="store_true", help="prepare and check the GPU environment, then stop")
+    p.add_argument("--dry-run", action="store_true", help="show what would be trained; no GPU needed")
+    p.add_argument("--reinstall", action="store_true", help="rebuild the training environment (after a driver update)")
+    p.add_argument("--cpu", action="store_true", help="train on the processor instead (very slow)")
+    p.add_argument("trainer_args", nargs=argparse.REMAINDER, help="more options for trainer.train, after --")
     sub.add_parser("prune")
     sub.add_parser("demo")
     p = sub.add_parser("doctor"); p.add_argument("--quick", action="store_true", help="skip network checks")
@@ -136,6 +231,10 @@ def main(argv=None) -> int:
         print(f"WESLA is already running: http://127.0.0.1:{args.port}")
         if not args.no_browser:
             _open_browser(args.port, wait=False)
+        if sys.stdout.isatty():            # typed into a terminal: show what the running copy is doing
+            from pathlib import Path
+            from .config import load_config
+            return _follow_log(Path(load_config(args.config).data_dir) / "logs" / "wesla.log", args.port)
         return 0
 
     from .config import load_config
@@ -144,7 +243,7 @@ def main(argv=None) -> int:
     cfg = load_config(args.config)
     log_file = setup_logging(f"{cfg.data_dir}/logs", args.log_level or ("WARNING" if args.cmd == "demo" else None))
     log = get_logger("cli")
-    log.info("command: %s", " ".join(sys.argv[1:]) or args.cmd)
+    log.info("command: %s", " ".join(a for a in sys.argv[1:] if a != "--hide-own-window") or args.cmd)
 
     if args.cmd == "logs":
         if log_file.exists():
@@ -153,6 +252,17 @@ def main(argv=None) -> int:
         if crash.exists() and "Fatal Python error" in crash.read_text(encoding="utf-8", errors="replace"):
             print(f"\n*** native crash traces found in {crash} ***")
         return 0
+    if args.cmd == "train":
+        from .gpu_train import train
+        extra = [a for a in args.trainer_args if a != "--"]
+        code = train(cfg, extra, setup_only=args.setup_only, dry_run=args.dry_run,
+                     reinstall=args.reinstall, cpu=args.cpu)
+        if _console_is_own():               # double-clicked Train-WESLA.cmd: keep the result on screen
+            try:
+                input("\nPress Enter to close this window.")
+            except EOFError:
+                pass
+        return code
     if args.cmd == "doctor":
         from .doctor import run_doctor
 

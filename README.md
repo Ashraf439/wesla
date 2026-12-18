@@ -304,18 +304,48 @@ supplied samples separate from existing SQLite memory IDs. Example:
 {"kind":"learn","memory_id":-1,"text":"Write one reviewed training passage here."}
 ```
 
-On a GPU machine, install `requirements-train.txt` into a GPU-capable Python
-environment and plan the run with the command below. By default the trainer
-requires four eligible items to start and eight similar items to create a new column.
+Plan the run first. By default the trainer requires four eligible items to start and
+eight similar items to create a new column. Options after `--` go to the trainer:
 
-```bash
-python -m trainer.train --queue my-data.jsonl --workdir runs/custom --dry-run
+```powershell
+wesla train --dry-run -- --queue my-data.jsonl --workdir runs/custom
 ```
 
 Remove `--dry-run` to train after reviewing the planned jobs. See the training loop
 below for exporting and installing accepted adapters. Manually supplied passages
 are adapter training data. Their negative IDs have no corresponding SQLite records
 to mark as learned.
+
+## Train on this computer's GPU
+
+With an NVIDIA GPU, one command trains on the queue and imports the result:
+
+```powershell
+.\Train-WESLA.cmd
+```
+
+(or `wesla train`). The first run sets itself up, once:
+
+- It reads the driver's CUDA version from `nvidia-smi` and installs the newest PyTorch
+  build that driver runs (for example CUDA 12.6 for a driver that supports 12.8).
+- It installs into a separate `.venv-train` folder, about 3 GB. The app's own environment
+  keeps its CPU PyTorch, so a training problem can never stop the app from working.
+- It checks the GPU with a small computation in a separate process before training, so a
+  driver problem gives a message instead of a silent crash.
+
+Every run unloads Ollama's models from the GPU, picks batch sizes that fit its memory
+(the effective batch stays 16), trains on `data/train_queue.jsonl`, then imports the run
+like `wesla sync runs/wesla`. Restart WESLA afterwards to use the new adapters. The base
+model (about 2.5 GB) downloads on the first training run.
+
+| Command | What it does |
+|---|---|
+| `wesla train --dry-run` | Show what would be trained. Needs no GPU and installs nothing. |
+| `wesla train --setup-only` | Prepare and check the GPU environment, then stop. |
+| `wesla train --reinstall` | Rebuild the environment, for example after a driver update. |
+| `wesla train --cpu` | Train on the processor instead. Very slow. |
+
+Without an NVIDIA GPU, use the Kaggle notebook below.
 
 ## Training loop
 

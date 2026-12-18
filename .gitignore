@@ -3,6 +3,8 @@ runs/
 __pycache__/
 *.pyc
 .venv/
+# GPU training environment made by `wesla train`
+.venv-train/
 .pytest_cache/
 *.sqlite
 *.index.npz

@@ -27,8 +27,10 @@ def is_photo(name):
 
 @lru_cache(maxsize=1)
 def ocr_engine():
-    from rapidocr_onnxruntime import RapidOCR
-    return RapidOCR(intra_op_num_threads=2, inter_op_num_threads=1)
+    """RapidOCR (the "rapidocr" package; its models ship inside it). Windows uses its own OCR instead."""
+    from rapidocr import RapidOCR
+    return RapidOCR(params={"EngineConfig.onnxruntime.intra_op_num_threads": 2,
+                            "EngineConfig.onnxruntime.inter_op_num_threads": 1})
 
 def _read_text_windows(png):
     script = Path(__file__).with_name("ocr_windows.ps1")
@@ -54,8 +56,8 @@ def read_text(png):
     try:
         if sys.platform == "win32":
             return _read_text_windows(png)
-        rows, _ = ocr_engine()(png)
-        return "\n".join(row[1] for row in (rows or []))
+        # one line per detected text box; .txts is None when the image has no text
+        return "\n".join(ocr_engine()(png).txts or ())
     except subprocess.TimeoutExpired:
         log.warning("OCR gave up on an image after %ss", OCR_PAGE_TIMEOUT_S)
     except Exception as exc:  # missing OCR engine, PowerShell unavailable, corrupt image...

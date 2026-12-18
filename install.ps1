@@ -16,7 +16,7 @@
 $ErrorActionPreference = "Stop"
 $ProgressPreference = "SilentlyContinue"
 $Source = if ($env:WESLA_SOURCE) { $env:WESLA_SOURCE } else { "https://github.com/Ashraf439/wesla/archive/refs/heads/main.zip" }
-$App = Join-Path $env:LOCALAPPDATA "WESLA"
+$App = if ($env:WESLA_APP_DIR) { $env:WESLA_APP_DIR } else { Join-Path $env:LOCALAPPDATA "WESLA" }
 $Bin = Join-Path $App "bin"
 $Venv = Join-Path $App "venv"
 
@@ -80,10 +80,68 @@ if (-not (Test-Path $venvPython)) {
 Say "Installing uv (fast installer)..."
 & $venvPython -m pip install --quiet --disable-pip-version-check --upgrade pip uv | Out-Host
 $uv = Join-Path $Venv "Scripts\uv.exe"
-Say "Installing WESLA and its libraries (about 1.5 GB the first time, a few minutes)..."
-if (Test-Path $uv) { & $uv pip install --python $venvPython --upgrade --reinstall-package wesla $Source | Out-Host }
-else { & $venvPython -m pip install --upgrade $Source | Out-Host }
-if ($LASTEXITCODE -ne 0) { throw "Installing WESLA failed (see the messages above)." }
+$Wanted = "wesla @ $Source"
+
+function Run-Quiet([string[]]$arguments) {
+    # uv writes notes on stderr; in Windows PowerShell 5.1 that would stop the script, so collect it instead
+    $previous = $ErrorActionPreference; $ErrorActionPreference = "Continue"
+    try { $output = & $uv @arguments 2>&1 | Out-String } finally { $ErrorActionPreference = $previous }
+    return @{ Code = $LASTEXITCODE; Output = $output }
+}
+
+function Install-WithProgress {
+    # One line with a percentage instead of uv's list of every package: work out the exact packages and
+    # their download sizes for this computer, then install them in batches and count the bytes done.
+    Say "Working out what to download..."
+    $lock = Join-Path $env:TEMP "pylock.wesla-install.toml"
+    $request = Join-Path $env:TEMP "wesla-install-request.txt"
+    Set-Content -Encoding ascii $request $Wanted
+    $plan = Run-Quiet @("pip", "compile", $request, "--format", "pylock.toml", "--python", $venvPython, "-o", $lock, "-q")
+    if ($plan.Code -ne 0 -or -not (Test-Path $lock)) { return $false }
+    $packages = @()
+    foreach ($block in ((Get-Content -Raw $lock) -split '(?m)^\[\[packages\]\]')) {
+        $name = [regex]::Match($block, '(?m)^name = "([^"]+)"').Groups[1].Value
+        $version = [regex]::Match($block, '(?m)^version = "([^"]+)"').Groups[1].Value
+        if (-not $name -or -not $version -or $name -eq "wesla") { continue }
+        $wheel = [regex]::Match($block, '(?m)^wheels = .*?size = (\d+)')
+        $sdist = [regex]::Match($block, '(?m)^sdist = .*?size = (\d+)')
+        $size = if ($wheel.Success) { [int64]$wheel.Groups[1].Value } elseif ($sdist.Success) { [int64]$sdist.Groups[1].Value } else { 0 }
+        $packages += [pscustomobject]@{ Spec = "$name==$version"; Name = $name; Size = $size }
+    }
+    Remove-Item $lock, $request -ErrorAction SilentlyContinue
+    if ($packages.Count -eq 0) { return $false }
+    $total = ($packages | Measure-Object Size -Sum).Sum
+    $mb = { param($bytes) [math]::Round($bytes / 1MB) }
+    Say ("{0} libraries, {1} MB to download (less if some are already here)." -f $packages.Count, (& $mb $total))
+    $done = [int64]0
+    $batches = @(); $batch = @(); $batchSize = 0
+    foreach ($package in ($packages | Sort-Object Size -Descending)) {
+        $batch += $package; $batchSize += $package.Size
+        if ($batchSize -ge 25MB -or $batch.Count -ge 20) { $batches += ,$batch; $batch = @(); $batchSize = 0 }
+    }
+    if ($batch.Count) { $batches += ,$batch }
+    foreach ($batch in $batches) {
+        $label = $batch[0].Name + $(if ($batch.Count -gt 1) { " and $($batch.Count - 1) more" } else { "" })
+        $percent = [math]::Floor(100 * $done / [math]::Max($total, 1))
+        Write-Host -NoNewline ("`r  Downloading {0,3}%  ({1} of {2} MB)  {3}" -f $percent, (& $mb $done), (& $mb $total), $label).PadRight(78)
+        $result = Run-Quiet (@("pip", "install", "--python", $venvPython, "--no-deps", "-q") + @($batch | ForEach-Object { $_.Spec }))
+        if ($result.Code -ne 0) { Write-Host ""; Write-Host $result.Output; throw "Installing $label failed (see the messages above)." }
+        $done += ($batch | Measure-Object Size -Sum).Sum
+    }
+    Write-Host ("`r  Downloading 100%  ({0} MB)" -f (& $mb $total)).PadRight(78)
+    Say "Installing WESLA itself..."
+    $result = Run-Quiet @("pip", "install", "--python", $venvPython, "--upgrade", "--reinstall-package", "wesla", "-q", $Wanted)
+    if ($result.Code -ne 0) { Write-Host $result.Output; throw "Installing WESLA failed (see the messages above)." }
+    return $true
+}
+
+Say "Installing WESLA and its libraries (a few minutes the first time)..."
+if (-not ((Test-Path $uv) -and (Install-WithProgress))) {
+    # no uv, or it couldn't plan the download: install the plain way, with its full output
+    if (Test-Path $uv) { & $uv pip install --python $venvPython --upgrade --reinstall-package wesla $Wanted | Out-Host }
+    else { & $venvPython -m pip install --upgrade $Wanted | Out-Host }
+    if ($LASTEXITCODE -ne 0) { throw "Installing WESLA failed (see the messages above)." }
+}
 
 if (-not (Test-Path "$Venv\Scripts\wesla.exe")) { throw "Missing WESLA command after install." }
 
@@ -104,7 +162,9 @@ if ($PSScriptRoot -and (Test-Path "$PSScriptRoot\wesla.ico") -and $env:WESLA_NO_
         $programs = [Environment]::GetFolderPath("Programs")
         $shell = New-Object -ComObject WScript.Shell
         $shortcut = $shell.CreateShortcut((Join-Path $programs "Wesla.lnk"))
-        $shortcut.TargetPath = "$Venv\Scripts\wesla.exe"
+        # wesla-app.exe is the same command with no console window; Quit WESLA in the sidebar stops it
+        $app = if (Test-Path "$Venv\Scripts\wesla-app.exe") { "$Venv\Scripts\wesla-app.exe" } else { "$Venv\Scripts\wesla.exe" }
+        $shortcut.TargetPath = $app
         $shortcut.WorkingDirectory = $App
         $shortcut.IconLocation = "$App\wesla.ico,0"
         $shortcut.Save()
@@ -118,6 +178,7 @@ try { & "$Venv\Scripts\wesla.exe" scan | Out-Host } catch { Say "Couldn't check 
 Write-Host ""
 Write-Host "  WESLA is installed." -ForegroundColor Green
 Write-Host "  Open a new cmd window and type:  wesla"
+Write-Host "  (This window can't find the wesla command: Windows gives the new PATH only to windows opened from now on.)" -ForegroundColor DarkGray
 Write-Host "  The WESLA page opens in your browser. Its Setup page ticks the models above; you choose what to download."
 Write-Host "  Update later with:  wesla update"
 Write-Host ""

@@ -11,7 +11,7 @@ import json
 from .activity import answer_sink, checkpoint, current, Stopped
 import math
 import os
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Protocol
 
 import requests
@@ -27,6 +27,7 @@ class Generation:
     provider: str
     model: str
     mean_entropy: float | None = None  # nats/token over top-k logprobs, if available
+    truncated: bool = False             # stopped at max_tokens, mid-answer
 
 
 class LLM(Protocol):
@@ -128,7 +129,7 @@ class OllamaLLM:
         if r.status_code >= 400:
             raise RuntimeError(f"Ollama HTTP {r.status_code}: {r.text[:200]}")
         if body["stream"]:
-            parts, probs = [], []
+            parts, probs, reason = [], [], None
             with r:
                 for line in r.iter_lines(chunk_size=1):
                     checkpoint()
@@ -140,14 +141,16 @@ class OllamaLLM:
                         if parts[-1] and (emit := answer_sink.get()):
                             emit({"delta": parts[-1]})
                         probs.extend(chunk.get("logprobs") or [])
+                        reason = chunk.get("done_reason") or reason
                         if stop_on_loop and "\n" in parts[-1] and repeating("".join(parts[-400:])):
                             log.warning("ollama: the answer repeats itself; stopped it")
                             break                     # closing the stream stops Ollama generating
-            data = {"message":{"content":"".join(parts)}, "logprobs":probs}
+            data = {"message":{"content":"".join(parts)}, "logprobs":probs, "done_reason":reason}
         else:
             data = r.json()
         ent = _entropy_from_top_logprobs(data.get("logprobs") or []) if want_logprobs else None
-        return Generation(data["message"]["content"], self.name, body["model"], ent)
+        return Generation(data["message"]["content"], self.name, body["model"], ent,
+                          truncated=data.get("done_reason") == "length")
 
     def available_models(self) -> list[str]:
         r = requests.get(f"{self.url}/api/tags", timeout=10)
@@ -206,7 +209,7 @@ class OpenAICompatLLM:
         if r.status_code >= 400:
             raise RuntimeError(f"{self.name} HTTP {r.status_code}: {r.text[:240]}")
         if emit:
-            parts = []
+            parts, reason = [], None
             with r:
                 for line in r.iter_lines(chunk_size=1):
                     checkpoint()
@@ -219,13 +222,16 @@ class OpenAICompatLLM:
                     if "error" in event:
                         raise RuntimeError(str(event["error"]))
                     for choice in event.get("choices", []):
+                        reason = choice.get("finish_reason") or reason
                         part = choice["delta"].get("content")
                         if part:
                             parts.append(part)
                             emit({"delta": part})
-            return Generation("".join(parts), self.name, model or self.model)
+            return Generation("".join(parts), self.name, model or self.model, truncated=reason == "length")
         data = r.json()
-        return Generation(data["choices"][0]["message"]["content"], self.name, model or self.model)
+        choice = data["choices"][0]
+        return Generation(choice["message"]["content"], self.name, model or self.model,
+                          truncated=choice.get("finish_reason") == "length")
 
 
 class EchoLLM:
@@ -290,6 +296,21 @@ class LLMChain:
                 self.last_errors = [f"{model}: {exc!s:.200}"]
                 model = None
         return self.local().chat(messages, model=model, **kw)
+
+    def finish(self, messages, gen: Generation, model=None, rounds: int = 3, **kw) -> Generation:
+        """Continue an answer that stopped at max_tokens (a list of 10 questions doesn't fit in 512 tokens),
+        up to `rounds` more times. Ollama carries on from the unfinished reply itself; other providers are asked to."""
+        text, errors = gen.text, list(self.last_errors)
+        while gen.truncated and rounds and text.strip():
+            rounds -= 1
+            more = [*messages, {"role": "assistant", "content": text}]
+            if gen.provider != "ollama":
+                more.append({"role": "user", "content": "Continue exactly where you stopped, without repeating anything."})
+            log.info("answer reached the token limit; continuing it (%d chars so far)", len(text))
+            gen = self.chat(more, model=model, **kw)
+            text += gen.text
+        self.last_errors = errors
+        return replace(gen, text=text)
 
     def chat(self, messages, model=None, **kw) -> Generation:
         self.last_errors = []

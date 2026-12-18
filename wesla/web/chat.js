@@ -1240,11 +1240,11 @@ async function loadMemory() {
     $("memory-counts").textContent = data.counts.total + " records · " + (data.counts.queued || 0) +
       " queued · " + (data.counts.learned || 0) + " marked learned";
     const a = data.answers || {total:0, permanent:0, temporary:0};
-    const card = make("div", null, "answer-memory-card");
-    for (const [n, label, cls] of [[a.total,"answers remembered",""],[a.permanent,"kept permanently","perm"],[a.temporary,"temporary, expire after their time limit",""]]) {
-      const cell = make("div", null, cls); cell.append(make("b", String(n)), make("span", label)); card.append(cell);
-    }
-    $("answer-memory").replaceChildren(card);
+    const plural = (n, one, many) => n + " " + (n === 1 ? one : many);
+    $("answer-memory").replaceChildren(make("p", a.total
+      ? plural(a.total, "answer", "answers") + " remembered: " + a.permanent + " kept permanently, " +
+        a.temporary + " temporary until their time limit."
+      : "No answers remembered yet.", "answer-memory-line"));
     $("training-counts").textContent = data.pending + " queue entries · " + data.columns + " registered adapters";
     $("long-memory").replaceChildren(...data.entries.map(entry => {
       const detail = make("details");
@@ -1265,7 +1265,7 @@ function showPage() {
   const pages = ["settings", "artifacts", "memory", "setup", "news"];
   document.body.classList.toggle("settings-open", pages.includes(page));
   for (const name of pages) $(name).hidden = name !== page;
-  document.title = pages.includes(page) ? $(page+"-heading").textContent + " · WESLA" : "Wesla · Chat";
+  document.title = pages.includes(page) ? $(page+"-heading").textContent + " · Wesla" : "Wesla";
   if (innerWidth <= 750) document.body.classList.add("closed");
   if (pages.includes(page)) { stopVoice(); closeSideChat(); $(page+"-heading").focus(); }
   if (page === "artifacts") loadArtifacts();
@@ -1508,6 +1508,8 @@ $("question").onkeydown=e=>{if(e.key==="Enter"&&!e.shiftKey&&!e.isComposing){e.p
 $("download").onclick=()=>downloadMenu("Download conversation",{messages:current.messages},"wesla-chat");
 $("new").onclick=()=>{stopVoice();closeSideChat();if(location.hash!=="#chat")location.hash="chat";current=fresh();$("question").value="";notice("");draw();if(innerWidth<=750)document.body.classList.add("closed");$("question").focus();};
 $("toggle").onclick=()=>document.body.classList.toggle("closed");
+// the logo goes home: the start screen of a new chat (the current chat stays in Recent chats)
+$("home").onclick=e=>{if(e.ctrlKey||e.metaKey||e.shiftKey||e.button)return;e.preventDefault();$("new").click();setTimeout(()=>$("question").focus());};
 let installedModels = [];
 function openPicker(open) {
   open = open && !$("model").disabled;
@@ -1623,6 +1625,29 @@ function showShortcuts() {
   box.append(list, make("p", "You can also drag files onto the window, or paste a screenshot into the message box."));
 }
 $("shortcuts").onclick = showShortcuts;
+// Wesla may run with no window, so it is stopped from here.
+function confirmQuit() {
+  const box = modal("Quit Wesla?");
+  box.append(make("p", "Wesla stops on this computer, along with any program or download it is running. " +
+                       "Your chats stay in this browser. Start it again from the Start menu or with Start-WESLA.cmd."));
+  const quit = button("Quit Wesla", async () => {
+    quit.disabled = true;
+    try { await api("quit", {}); }
+    catch (e) { quit.disabled = false; box.append(make("p", "Wesla didn't stop: " + e.message)); return; }
+    $("dialog").close();
+    const page = make("div", null, "stopped");
+    page.append(make("h1", "Wesla has stopped"),
+                make("p", "Start it again from the Start menu or with Start-WESLA.cmd, then reload this page."));
+    document.body.replaceChildren(page);
+    document.title = "Wesla has stopped";
+  }, "action quit-confirm");
+  const row = make("div", null, "dialog-actions");
+  const cancel = button("Cancel", () => $("dialog").close(), "action");
+  row.append(cancel, quit);
+  box.append(row);
+  cancel.focus();                                   // Enter keeps Wesla running
+}
+$("quit").onclick = confirmQuit;
 function copyLastAnswer() {
   const last = current.messages.findLast(m => m.role === "assistant");
   if (!last) { notice("There is no answer to copy yet."); return; }

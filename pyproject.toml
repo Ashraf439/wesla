@@ -29,7 +29,8 @@ dependencies = [
     "openpyxl>=3.1",
     "PyMuPDF>=1.26",
     "markdown-it-py>=3",
-    "rapidocr-onnxruntime>=1.4,<2; platform_system != 'Windows'",
+    "rapidocr>=3.10,<4; platform_system != 'Windows'",
+    "onnxruntime>=1.17; platform_system != 'Windows'",
     "markitdown[docx,pptx,xlsx,xls,pdf,outlook]>=0.1.10",
     "diffusers>=0.32",
     "faster-whisper>=1.1",
@@ -41,6 +42,10 @@ dev = ["pytest>=8"]
 
 [project.scripts]
 wesla = "wesla.__main__:main"
+
+# the same command with no console window: the Start menu shortcut opens this one
+[project.gui-scripts]
+wesla-app = "wesla.__main__:main"
 
 [project.urls]
 Homepage = "https://github.com/Ashraf439/wesla"

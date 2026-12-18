@@ -22,6 +22,8 @@ from .types import MemoryItem, Route
 # often answers "the passage does not mention X" with low entropy: confident, but not an answer.
 _ABSTAIN = re.compile(
     r"don'?t know|not sure|"
+    # refusals: said confidently (low entropy), so without this they became the answer
+    r"\b(?:can[’']?t|cannot|can not|unable to|not able to) (?:answer|help|assist|provide|give|create|generate|fulfil)|"
     r"\b(?:does|do|did)(?: not|n'?t)(?: explicitly| directly)? (?:mention|say|state|specify|provide|contain)\b|"
     r"\b(?:is|are|was|were)(?: not|n'?t)(?: explicitly| directly)? (?:mentioned|stated|specified|provided)\b",
     re.I)
@@ -32,6 +34,7 @@ class RouteDecision:
     reason: str
     memory_hits: list[tuple[MemoryItem, float]] = field(default_factory=list)
     draft: Generation | None = None
+    draft_messages: list[dict] = field(default_factory=list)   # to continue a draft cut off at its token limit
 
 
 def conversational_reply(query: str) -> str | None:
@@ -93,16 +96,15 @@ class QueryRouter:
             checkpoint("Generating a brief explanation")
             with answer_output():
                 draft = self.llm.chat(messages, model=column_model, max_tokens=160)
-            return RouteDecision(Route.PARAMETRIC, "brief explanation", good, draft)
+            return RouteDecision(Route.PARAMETRIC, "brief explanation", good, draft, messages)
 
         if self.cfg.use_entropy and not require_sources:
             prompt = f"Recent conversation:\n{history}\n\nQuestion: {query}" if history else query
             try:
                 checkpoint("Testing a direct model answer")
-                draft = self.llm.chat(
-                    [{"role": "system", "content": "Answer the question directly. For requested tables, use a Markdown pipe table with a header and separator row. If you do not know, say 'I don't know'."},
-                     {"role": "user", "content": prompt}],
-                    model=column_model, max_tokens=512, want_logprobs=True)
+                messages = [{"role": "system", "content": "Answer the question or do the task directly. For requested tables, use a Markdown pipe table with a header and separator row. If you do not know, say 'I don't know'."},
+                            {"role": "user", "content": prompt}]
+                draft = self.llm.chat(messages, model=column_model, max_tokens=512, want_logprobs=True)
             except Stopped:
                 raise
             except Exception as exc:
@@ -112,7 +114,7 @@ class QueryRouter:
             abstained = bool(_ABSTAIN.search(draft.text))
             if draft.mean_entropy is not None and draft.mean_entropy <= self.cfg.entropy_threshold and not abstained:
                 return RouteDecision(Route.PARAMETRIC,
-                                     f"entropy {draft.mean_entropy:.2f} <= {self.cfg.entropy_threshold}", good, draft)
+                                     f"entropy {draft.mean_entropy:.2f} <= {self.cfg.entropy_threshold}", good, draft, messages)
             why = "no logprobs from provider" if draft.mean_entropy is None else f"entropy {draft.mean_entropy:.2f}"
             return RouteDecision(Route.WEB, f"uncertain parametric answer ({why})", good, draft)
 

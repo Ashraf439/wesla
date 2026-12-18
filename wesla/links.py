@@ -111,7 +111,7 @@ def _agent_reach(*args: str, timeout: int = 45) -> dict:
         raise LinkError("Agent-Reach is not installed")
     env = {**os.environ, "PYTHONIOENCODING": "utf-8", "PYTHONUTF8": "1"}
     try:
-        run = subprocess.run([exe, *args], capture_output=True, timeout=timeout, env=env)
+        run = subprocess.run([exe, *args], capture_output=True, timeout=timeout, env=env, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
     except subprocess.TimeoutExpired as exc:
         raise LinkError("the platform took too long to answer") from exc
     out = run.stdout.decode("utf-8", "replace").strip()

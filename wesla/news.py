@@ -227,9 +227,16 @@ class News:
             rows = publish(now)
             enriched = [dict(row) for row in rows]
             missing = [row for row in enriched if not row["image"] or not row["summary"]]
-            with ThreadPoolExecutor(max_workers=8) as pool:
-                missing.sort(key=lambda row: (not row.get("india"), not row.get("ai"), bool(row["summary"])))
-                list(pool.map(enrich, missing[:72]))
+            if self.stop.is_set():                 # WESLA is quitting: don't start new work
+                return
+            try:
+                with ThreadPoolExecutor(max_workers=8) as pool:
+                    missing.sort(key=lambda row: (not row.get("india"), not row.get("ai"), bool(row["summary"])))
+                    list(pool.map(enrich, missing[:72]))
+            except RuntimeError:                   # "cannot schedule new futures after interpreter shutdown"
+                if self.stop.is_set():
+                    return
+                raise
             self.data = dict(stories=enriched, checked=now, failed=failures)
             self.path.parent.mkdir(parents=True, exist_ok=True)
             tmp = self.path.with_suffix(".tmp")

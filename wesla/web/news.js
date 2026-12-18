@@ -11,12 +11,6 @@
     return el;
   };
   const page = document.getElementById('news');
-  let scrollIdle;
-  page.addEventListener('scroll', () => {
-    page.classList.add('news-moving');
-    clearTimeout(scrollIdle);
-    scrollIdle = setTimeout(() => page.classList.remove('news-moving'), 240);
-  }, {passive:true});
   let city = '', state = '', places, locationRequest = 0;
   try {
     const saved = JSON.parse(localStorage.getItem('wesla.news.area'));
@@ -124,39 +118,22 @@
   const when = new Intl.DateTimeFormat('en-IN', {
     day:'numeric',month:'short',year:'numeric',hour:'numeric',minute:'2-digit',timeZoneName:'short'
   });
-  // Original editorial illustrations stay visible behind loading or broken photos.
-  const motifs = {
-    Finance: '<path d="M-86 -30 L0 -76 86 -30Z M-74 -16H74 M-77 52H77 M-88 66H88 M-60 -15V50 M-30 -15V50 M0 -15V50 M30 -15V50 M60 -15V50"/>',
-    AI: '<rect x="-54" y="-54" width="108" height="108" rx="18"/><path d="M-29 -54V-75 M0 -54V-75 M29 -54V-75 M-29 54V75 M0 54V75 M29 54V75 M54 -29H75 M54 0H75 M54 29H75 M-54 -29H-75 M-54 0H-75 M-54 29H-75 M0 -32Q0 0 32 0 Q0 0 0 32 Q0 0 -32 0 Q0 0 0 -32Z"/>',
-    Health: '<path d="M0 68 C-158 -32 -51 -103 0 -43 C51 -103 158 -32 0 68Z M-94 0H-28L-11 -22 9 24 25 0H94"/>',
-    Education: '<path d="M-96 -24L0 -65 96 -24 0 17Z M-61 -6V33Q0 81 61 33V-6 M96 -24V38"/>',
-    India: '<path d="M-85 68H85 M-61 66V-24H61V66 M-71 -25H71V-42H-71Z M-31 66V27A31 31 0 0 1 31 27V66 M-48 -43V-61H48V-43 M-17 -62V-73H17V-62"/>',
-    'Culture & sport': '<path d="M-49 -62H49Q49 27 0 27Q-49 27 -49 -62Z M-47 -45H-83Q-83 5 -33 5 M47 -45H83Q83 5 33 5 M0 27V62 M-39 62H39"/>',
-    Environment: '<path d="M-47 43 Q-99 -36 76 -73 Q74 90 -47 43L38 -35 M-47 43L-73 70"/>',
-    World: '<circle r="70"/><ellipse rx="34" ry="70"/><path d="M-70 0H70 M-58 -38H58 M-58 38H58"/>'
-  };
-  function illustration(item) {
-    const hue = [...item.title].reduce((n,c) => n+c.charCodeAt(0),0)%90+162;
-    const art = motifs[item.topic] || (item.topic === 'Technology' ? motifs.AI : motifs.World);
-    const svg = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 320"><defs><linearGradient id="sky" x2="1" y2="1"><stop stop-color="#101c34"/><stop offset="1" stop-color="hsl('+hue+',65%,44%)"/></linearGradient><pattern id="dots" width="16" height="16" patternUnits="userSpaceOnUse"><circle cx="4" cy="4" r="1.3" fill="#fff" opacity=".22"/></pattern></defs><rect width="640" height="320" fill="url(#sky)"/><path fill="url(#dots)" d="M0 0H640V320H0Z"/><circle cx="320" cy="160" r="117" fill="#071427" fill-opacity=".35" stroke="#ffffff55"/><g fill="none" stroke="#ffffff44"><ellipse cx="320" cy="160" rx="356" ry="114" transform="rotate(-22 320 160)"/><circle cx="320" cy="160" r="144"/></g><circle cx="454" cy="108" r="10" fill="#ffb663"/><circle cx="197" cy="235" r="7" fill="#4cf7df"/><g transform="translate(320 160)" stroke="white" stroke-width="6" stroke-linecap="round" stroke-linejoin="round" fill="none">'+art+'</g></svg>';
-    return 'url("data:image/svg+xml,' + encodeURIComponent(svg) + '")';
-  }
   function card(item) {
     const article = node('article');
-    const cover = node('div', '', 'news-cover');
-    cover.style.setProperty('--hue', (sections.indexOf(item.topic)*41 + 99) % 360);
-    cover.setAttribute('aria-hidden','true');
-    cover.style.backgroundImage = illustration(item);
+    // A story shows its own photo when it has a usable one, and no picture otherwise.
+    let cover = null;
     if (item.image) {
+      cover = node('div', '', 'news-cover');
+      cover.setAttribute('aria-hidden','true');
       const img = new Image();
       img.alt = '';
       img.loading = 'lazy';
       img.referrerPolicy = 'no-referrer';
       img.onload = () => {
-        if (img.naturalWidth < 150 || img.naturalHeight < 80) img.remove();
+        if (img.naturalWidth < 150 || img.naturalHeight < 80) cover.remove();
         else img.classList.add('loaded');
       };
-      img.onerror = () => img.remove();
+      img.onerror = () => cover.remove();
       img.src = item.image;
       cover.append(img);
     }
@@ -168,7 +145,7 @@
     const meta = node('div',item.topic,'news-meta');
     meta.append(time);
     const local = proximity(item);
-    if (local > 1) cover.append(node('small',local === 3 ? areaCity : 'Mentions ' + areaState + ' region','news-local'));
+    if (local > 1) meta.append(node('span',local === 3 ? areaCity : 'Mentions ' + areaState + ' region','news-local'));
     const link = node('a', item.source + ' ↗');
     link.href = item.url;
     link.target = '_blank';
@@ -179,7 +156,8 @@
       body.append(node('p',summary.replace(/([.!?])\s+\w{1,10}(\u2026|\.{3})$/, '$1')));
     }
     body.append(link);
-    article.append(cover,body);
+    if (cover) article.append(cover);
+    article.append(body);
     return article;
   }
   function updateEnd() {
